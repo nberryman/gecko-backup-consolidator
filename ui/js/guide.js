@@ -9,8 +9,10 @@ const STEPS = [
       skipping duplicates and sorting everything into tidy folders.</p>
       <p><b>Your data is safe:</b></p>
       <ul>
-        <li>Source drives are only ever <b>read</b>. The only thing written to a source is a tiny
-          <code>Gecko-Source-Info.json</code> note so the drive can be recognised later (you can turn this off).</li>
+        <li>Source drives are only ever <b>read</b>. The only things written to a source are a tiny
+          <code>Gecko-Source-Info.json</code> note so the drive can be recognised later, and after a run a
+          <code>Gecko-Duplicates-….csv</code> listing its files that were already on the master. Both can be
+          turned off, and neither ever replaces an existing file.</li>
         <li>Nothing on the master is ever overwritten or deleted. New files are written under a temporary
           name and moved into place only when complete and verified.</li>
         <li>If the app or computer crashes, you can resume exactly where you left off.</li>
@@ -33,8 +35,9 @@ const STEPS = [
   },
   {
     title: '3 · Answer questions — or don’t',
-    body: `<p>For each group, Gecko suggests a destination (for example <b>Photos → by year and month</b>)
-      in the <b>Decisions</b> panel. Accept it, pick another folder, zip it, encrypt it or skip it.</p>
+    body: `<p>For each group, Gecko suggests a destination (for example <b>Photos → Alaska Pictures</b>)
+      in the <b>Decisions</b> panel. Accept it, pick another folder, split it by file type, zip it, encrypt it
+      or skip it.</p>
       <p>Answering never blocks anything: decided items go to the <b>Queue</b> and start copying while you
       keep answering. Use <b>Apply to similar</b> or <b>Accept all suggestions</b> to go fast, and
       <b>Choose files…</b> to leave out individual files.</p>`,
@@ -123,12 +126,12 @@ It never modifies or deletes anything on your sources and never overwrites anyth
 
 <h2>How the master is organized</h2>
 <div class="tree">Backup Master/
-├─ Photos/2019/2019-07/IMG_0001.jpg      ← photos & videos by capture date (optional)
-├─ Videos/2021/2021-12/clip.mov
+├─ Photos/Alaska Pictures/IMG_0001.jpg   ← named after the source folder, or by date (optional)
+├─ Videos/Alaska Pictures/clip.mov       ← videos from the same folder, split by type
 ├─ Music/  Audio/  Documents/  eBooks/  Design/  3D &amp; CAD/
 ├─ Projects/my-website/…                 ← software projects kept intact
 │  └─ node_modules.zip                   ← dependency folders zipped (optional)
-├─ Applications/  Archives &amp; Disk Images/  Email &amp; Contacts/  Fonts/  Data/  Code/
+├─ Applications/  Games/  Archives &amp; Disk Images/  Email &amp; Contacts/  Fonts/  Data/  Code/
 ├─ System Backups/                       ← Time Machine, Windows Image Backup… kept as-is
 ├─ Drive Archives/&lt;drive name&gt;/…        ← mixed folders with their original structure
 ├─ Other/

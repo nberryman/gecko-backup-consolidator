@@ -1,10 +1,12 @@
 //! Session reports (HTML summary and CSV detail) generated from the journal.
 
+use crate::catalog::Record;
 use crate::session::{read_journal, read_state, JournalEvent};
 use crate::util::{format_unix, human_bytes};
-use std::collections::HashMap;
-use std::io::Write;
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, Write};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 #[derive(Default, Clone, serde::Serialize)]
 pub struct SourceTotals {
@@ -121,7 +123,7 @@ pub fn write_csv(session_dir: &Path, out: &Path) -> std::io::Result<u64> {
     let mut w = std::io::BufWriter::new(std::fs::File::create(out)?);
     writeln!(
         w,
-        "time,event,source,original_path,size_bytes,destination,details"
+        "time,event,source,original_path,size_bytes,destination,details,hash"
     )?;
     let mut rows = 0u64;
     let mut err: Option<std::io::Error> = None;
@@ -130,6 +132,7 @@ pub fn write_csv(session_dir: &Path, out: &Path) -> std::io::Result<u64> {
         if err.is_some() {
             return;
         }
+        let mut hash = String::new();
         let row = match ev {
             JournalEvent::Copied {
                 src,
@@ -151,7 +154,15 @@ pub fn write_csv(session_dir: &Path, out: &Path) -> std::io::Result<u64> {
                     String::new()
                 },
             )),
-            JournalEvent::Duplicate { src, o, s, of, ts } => {
+            JournalEvent::Duplicate {
+                src,
+                o,
+                s,
+                of,
+                h,
+                ts,
+            } => {
+                hash = h.unwrap_or_default();
                 Some((ts, "duplicate", lbl(&src), o, s, of, String::new()))
             }
             JournalEvent::AlreadyConsolidated { src, o, s, ts } => Some((
@@ -192,14 +203,15 @@ pub fn write_csv(session_dir: &Path, out: &Path) -> std::io::Result<u64> {
             rows += 1;
             if let Err(e) = writeln!(
                 w,
-                "{},{},{},{},{},{},{}",
+                "{},{},{},{},{},{},{},{}",
                 csv_field(&format_unix(ts)),
                 kind,
                 csv_field(&src),
                 csv_field(&o),
                 s,
                 csv_field(&p),
-                csv_field(&d)
+                csv_field(&d),
+                hash
             ) {
                 err = Some(e);
             }
@@ -210,6 +222,225 @@ pub fn write_csv(session_dir: &Path, out: &Path) -> std::io::Result<u64> {
     }
     w.flush()?;
     Ok(rows)
+}
+
+/// One file that was not copied because identical content was already on the master.
+#[derive(Clone, serde::Serialize)]
+pub struct DuplicateRow {
+    pub source_id: String,
+    /// Source drive the duplicate was found on.
+    pub source: String,
+    /// Path on that drive.
+    pub path: String,
+    pub size: u64,
+    /// BLAKE3 content hash (hex); `None` for encrypted content and zipped folders.
+    pub hash: Option<String>,
+    /// The copy kept on the master (relative to the master root).
+    pub kept_at: String,
+    /// Where the kept copy originally came from, if the catalog records it.
+    pub first_source: Option<String>,
+    pub first_path: Option<String>,
+    pub ts: i64,
+}
+
+#[derive(serde::Serialize)]
+pub struct DuplicatePage {
+    pub total: u64,
+    /// Bytes not copied again, over all duplicates of the session.
+    pub total_bytes: u64,
+    pub rows: Vec<DuplicateRow>,
+}
+
+type DupCache = Option<(std::path::PathBuf, u64, Arc<Vec<DuplicateRow>>)>;
+static DUP_CACHE: Mutex<DupCache> = Mutex::new(None);
+
+/// Every duplicate of a session, with the kept copy's origin looked up in the master's
+/// catalog (one pass, only for this session's duplicates). Cached until the journal grows.
+pub fn duplicates(session_dir: &Path) -> std::io::Result<Arc<Vec<DuplicateRow>>> {
+    let journal_len = std::fs::metadata(session_dir.join("journal.jsonl"))?.len();
+    {
+        let c = DUP_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((dir, len, rows)) = c.as_ref() {
+            if dir == session_dir && *len == journal_len {
+                return Ok(rows.clone());
+            }
+        }
+    }
+    let data_dir = session_dir.parent().and_then(Path::parent);
+    let mut labels: HashMap<String, String> = data_dir
+        .and_then(Path::parent)
+        .and_then(crate::master::read_master_info)
+        .map(|i| {
+            i.sources
+                .into_iter()
+                .map(|s| (s.source_id, s.label))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut raw = vec![];
+    read_journal(session_dir, |ev| match ev {
+        JournalEvent::SourceAdded { src, label, .. } => {
+            labels.insert(src, label);
+        }
+        JournalEvent::Duplicate {
+            src,
+            o,
+            s,
+            of,
+            h,
+            ts,
+        } => raw.push((src, o, s, of, h, ts)),
+        _ => {}
+    })?;
+
+    // Origin of each kept copy: the catalog record that stored it.
+    let wanted: HashSet<&str> = raw.iter().map(|r| r.3.as_str()).collect();
+    let mut origin: HashMap<String, (String, String)> = HashMap::new();
+    if let Some(file) = data_dir.and_then(|d| std::fs::File::open(d.join("catalog.jsonl")).ok()) {
+        for line in std::io::BufReader::with_capacity(1 << 20, file).split(b'\n') {
+            let Ok(line) = line else { break };
+            if let Ok(Record::File { p, src, o, .. }) = serde_json::from_slice::<Record>(&line) {
+                if wanted.contains(p.as_str()) {
+                    origin.entry(p).or_insert((src, o));
+                }
+            }
+        }
+    }
+    let label = |id: &str| labels.get(id).cloned().unwrap_or_else(|| id.to_string());
+    let rows: Vec<DuplicateRow> = raw
+        .into_iter()
+        .map(|(src, o, s, of, h, ts)| {
+            let first = origin.get(&of);
+            DuplicateRow {
+                source: label(&src),
+                source_id: src,
+                path: o,
+                size: s,
+                hash: h,
+                first_source: first.map(|(s, _)| label(s)),
+                first_path: first.map(|(_, o)| o.clone()),
+                kept_at: of,
+                ts,
+            }
+        })
+        .collect();
+    let rows = Arc::new(rows);
+    *DUP_CACHE.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some((session_dir.to_path_buf(), journal_len, rows.clone()));
+    Ok(rows)
+}
+
+/// A page of [`duplicates`], filtered by a case-insensitive substring of the file path,
+/// kept copy, hash or drive name.
+pub fn duplicate_page(
+    session_dir: &Path,
+    offset: usize,
+    limit: usize,
+    filter: &str,
+) -> std::io::Result<DuplicatePage> {
+    let all = duplicates(session_dir)?;
+    let filter = filter.to_lowercase();
+    let matches = |r: &DuplicateRow| {
+        filter.is_empty()
+            || r.path.to_lowercase().contains(&filter)
+            || r.kept_at.to_lowercase().contains(&filter)
+            || r.source.to_lowercase().contains(&filter)
+            || r.hash.as_deref().is_some_and(|h| h.starts_with(&filter))
+    };
+    let mut total = 0u64;
+    let mut total_bytes = 0u64;
+    let mut rows = vec![];
+    for r in all.iter().filter(|r| matches(r)) {
+        if total as usize >= offset && rows.len() < limit.min(1000) {
+            rows.push(r.clone());
+        }
+        total += 1;
+        total_bytes += r.size;
+    }
+    Ok(DuplicatePage {
+        total,
+        total_bytes,
+        rows,
+    })
+}
+
+/// Writes every duplicate of a session as CSV.
+pub fn write_duplicates_csv(session_dir: &Path, out: &Path) -> std::io::Result<u64> {
+    let rows = duplicates(session_dir)?;
+    let w = std::io::BufWriter::new(std::fs::File::create(out)?);
+    write_duplicate_rows(w, rows.iter())
+}
+
+/// Saves a session's duplicates found on one source drive at that drive's root, as
+/// `Gecko-Duplicates-<session>.csv`. Never replaces a file: a numbered name is used if
+/// that one exists. Returns the file written, or `None` if the drive had no duplicates.
+pub fn write_source_duplicates(
+    session_dir: &Path,
+    source_id: &str,
+    source_root: &Path,
+) -> std::io::Result<Option<std::path::PathBuf>> {
+    let rows = duplicates(session_dir)?;
+    if !rows.iter().any(|r| r.source_id == source_id) {
+        return Ok(None);
+    }
+    let stamp = session_dir
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    for n in 1..100 {
+        let name = if n == 1 {
+            format!("Gecko-Duplicates-{stamp}.csv")
+        } else {
+            format!("Gecko-Duplicates-{stamp}-{n}.csv")
+        };
+        let path = source_root.join(name);
+        let file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        };
+        let mine = rows.iter().filter(|r| r.source_id == source_id);
+        if let Err(e) = write_duplicate_rows(std::io::BufWriter::new(file), mine) {
+            let _ = std::fs::remove_file(&path);
+            return Err(e);
+        }
+        return Ok(Some(path));
+    }
+    Err(std::io::Error::other(
+        "too many duplicate reports with this name",
+    ))
+}
+
+fn write_duplicate_rows<'a>(
+    mut w: impl Write,
+    rows: impl Iterator<Item = &'a DuplicateRow>,
+) -> std::io::Result<u64> {
+    let mut n = 0;
+    writeln!(
+        w,
+        "time,source,path,size_bytes,hash,kept_on_master,first_found_on,first_found_path"
+    )?;
+    for r in rows {
+        n += 1;
+        writeln!(
+            w,
+            "{},{},{},{},{},{},{},{}",
+            csv_field(&format_unix(r.ts)),
+            csv_field(&r.source),
+            csv_field(&r.path),
+            r.size,
+            r.hash.as_deref().unwrap_or(""),
+            csv_field(&r.kept_at),
+            csv_field(r.first_source.as_deref().unwrap_or("")),
+            csv_field(r.first_path.as_deref().unwrap_or("")),
+        )?;
+    }
+    w.flush()?;
+    Ok(n)
 }
 
 fn esc(s: &str) -> String {
@@ -255,6 +486,38 @@ pub fn write_html(session_dir: &Path, out: &Path) -> std::io::Result<()> {
         h.push_str("</table>");
         h
     };
+    const DUP_LIMIT: usize = 1000;
+    let dups = duplicates(session_dir)?;
+    let dup_html = if dups.is_empty() {
+        "<p>No duplicates.</p>".to_string()
+    } else {
+        let mut h = String::from(
+            "<table><tr><th>File</th><th>Size</th><th>Hash (BLAKE3)</th><th>Kept copy on master</th><th>First found on</th></tr>",
+        );
+        for r in dups.iter().take(DUP_LIMIT) {
+            let first = match (&r.first_source, &r.first_path) {
+                (Some(s), Some(p)) => format!("{}: {}", esc(s), esc(p)),
+                _ => String::new(),
+            };
+            h.push_str(&format!(
+                "<tr><td>{}: {}</td><td>{}</td><td class=\"hash\">{}</td><td>{}</td><td>{}</td></tr>",
+                esc(&r.source),
+                esc(&r.path),
+                human_bytes(r.size),
+                esc(r.hash.as_deref().unwrap_or("—")),
+                esc(&r.kept_at),
+                first
+            ));
+        }
+        h.push_str("</table>");
+        if dups.len() > DUP_LIMIT {
+            h.push_str(&format!(
+                "<p class=\"muted\">Showing the first {DUP_LIMIT} of {}. The CSV export lists them all.</p>",
+                dups.len()
+            ));
+        }
+        h
+    };
     let html = format!(
         r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Gecko report {id}</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -265,7 +528,7 @@ body{{font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;backgroun
 main{{max-width:1000px;margin:auto}} h1{{margin:0 0 4px}} .muted{{color:var(--muted)}}
 table{{border-collapse:collapse;width:100%;margin:12px 0;font-variant-numeric:tabular-nums}}
 th,td{{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top;word-break:break-word}}
-th{{color:var(--muted);font-weight:600}} tfoot td{{font-weight:700}} .tag{{color:var(--accent);font-weight:600}}
+th{{color:var(--muted);font-weight:600}} .hash{{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}} tfoot td{{font-weight:700}} .tag{{color:var(--accent);font-weight:600}}
 </style></head><body><main>
 <h1>Gecko Backup Consolidator report</h1>
 <p class="muted">Session {id} · {start} → {end} UTC · status <span class="tag">{status}</span>{dry}</p>
@@ -273,6 +536,7 @@ th{{color:var(--muted);font-weight:600}} tfoot td{{font-weight:700}} .tag{{color
 <table><thead><tr><th>Source</th><th>Copied</th><th>Size</th><th>Duplicates</th><th>Already on master</th><th>Zipped folders</th><th>Skipped</th><th>Errors</th></tr></thead>
 <tbody>{rows}</tbody>
 <tfoot><tr><td>Total</td><td>{tc}</td><td>{tb}</td><td>{td}</td><td>{ta}</td><td>{tz}</td><td>{ts}</td><td>{te}</td></tr></tfoot></table>
+<h2>Duplicates</h2>{dups}
 <h2>Errors</h2>{errs}
 <p class="muted">Generated by Gecko Backup Consolidator {ver}. Full per-file detail is available as CSV.</p>
 </main></body></html>"#,
@@ -294,6 +558,7 @@ th{{color:var(--muted);font-weight:600}} tfoot td{{font-weight:700}} .tag{{color
         ts = tot.skipped,
         te = tot.errors,
         errs = err_html,
+        dups = dup_html,
         ver = crate::master::APP_VERSION,
     );
     std::fs::write(out, html)

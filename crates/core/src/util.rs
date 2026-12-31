@@ -198,14 +198,42 @@ pub fn join_rel(base: &Path, rel: &str) -> PathBuf {
 pub fn long_path(p: &Path) -> PathBuf {
     #[cfg(windows)]
     {
-        let s = p.as_os_str().to_string_lossy();
-        if s.starts_with(r"\\?\") || !p.is_absolute() {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        if !p.is_absolute() {
             return p.to_path_buf();
         }
-        if let Some(unc) = s.strip_prefix(r"\\") {
-            return PathBuf::from(format!(r"\\?\UNC\{unc}"));
+        // Work on UTF-16 units so names that are not valid Unicode survive untouched.
+        // Verbatim paths are passed to the OS as-is, so `/` must become `\`.
+        let units: Vec<u16> = p
+            .as_os_str()
+            .encode_wide()
+            .map(|c| {
+                if c == u16::from(b'/') {
+                    u16::from(b'\\')
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let s: Vec<u16> = r"\\?\".encode_utf16().collect();
+        if units.starts_with(&s) {
+            return PathBuf::from(OsString::from_wide(&units));
         }
-        PathBuf::from(format!(r"\\?\{s}"))
+        let prefix: Vec<u16> = if units.starts_with(&[u16::from(b'\\'); 2]) {
+            // \\server\share\... -> \\?\UNC\server\share\...
+            r"\\?\UNC".encode_utf16().collect::<Vec<_>>()
+        } else {
+            s
+        };
+        let rest = if units.starts_with(&[u16::from(b'\\'); 2]) {
+            &units[1..]
+        } else {
+            &units[..]
+        };
+        let mut out = prefix;
+        out.extend_from_slice(rest);
+        PathBuf::from(OsString::from_wide(&out))
     }
     #[cfg(not(windows))]
     {
@@ -267,6 +295,20 @@ mod tests {
         assert_eq!(sanitize_component(""), "_");
         assert_eq!(sanitize_rel("x//y:/z"), "x/y_/z");
         assert!(sanitize_component(&"a".repeat(300)).len() <= 200);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn long_path_uses_backslashes() {
+        assert_eq!(
+            long_path(Path::new(r"C:\a/b c/d.txt")),
+            PathBuf::from(r"\\?\C:\a\b c\d.txt")
+        );
+        assert_eq!(
+            long_path(Path::new(r"\\srv\share/x")),
+            PathBuf::from(r"\\?\UNC\srv\share\x")
+        );
+        assert_eq!(long_path(Path::new("rel/x")), PathBuf::from("rel/x"));
     }
 
     #[test]

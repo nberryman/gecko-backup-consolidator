@@ -186,8 +186,24 @@ fn unit_files(
     offset: usize,
     limit: usize,
     filter: String,
+    category: Option<String>,
 ) -> CmdResult<gecko_core::engine::FilePage> {
-    state.engine.unit_files(unit_id, offset, limit, &filter)
+    state
+        .engine
+        .unit_files(unit_id, offset, limit, &filter, category.as_deref())
+}
+
+#[tauri::command]
+fn set_matching_excluded(
+    state: State<AppState>,
+    unit_id: u64,
+    filter: String,
+    category: Option<String>,
+    excluded: bool,
+) -> CmdResult<u64> {
+    state
+        .engine
+        .set_matching_excluded(unit_id, &filter, category.as_deref(), excluded)
 }
 
 #[tauri::command]
@@ -281,6 +297,9 @@ fn export_report(
         "csv" => gecko_core::report::write_csv(&dir, &path)
             .map(|_| ())
             .map_err(|e| e.to_string()),
+        "duplicates_csv" => gecko_core::report::write_duplicates_csv(&dir, &path)
+            .map(|_| ())
+            .map_err(|e| e.to_string()),
         _ => Err("Unknown report format.".into()),
     }
 }
@@ -292,6 +311,18 @@ fn report_summary(
 ) -> CmdResult<gecko_core::report::ReportSummary> {
     let dir = checked_session_dir(&state, &session_dir)?;
     gecko_core::report::summarize(&dir).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn session_duplicates(
+    state: State<AppState>,
+    session_dir: PathBuf,
+    offset: usize,
+    limit: usize,
+    filter: String,
+) -> CmdResult<gecko_core::report::DuplicatePage> {
+    let dir = checked_session_dir(&state, &session_dir)?;
+    gecko_core::report::duplicate_page(&dir, offset, limit, &filter).map_err(|e| e.to_string())
 }
 
 /// Reads a user-chosen update manifest (`{"version": "...", "url": "...", "notes": "..."}`)
@@ -438,6 +469,7 @@ pub fn run() {
             undecide,
             unit_files,
             set_files_excluded,
+            set_matching_excluded,
             analyze_duplicates,
             start,
             pause,
@@ -451,6 +483,7 @@ pub fn run() {
             dismiss_notice,
             export_report,
             report_summary,
+            session_duplicates,
             read_update_manifest,
             open_project_url,
             reveal_in_master,

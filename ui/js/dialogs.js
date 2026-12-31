@@ -113,61 +113,81 @@ export function passphraseDialog(existing) {
 // File chooser (exclude individual files)
 // ---------------------------------------------------------------------------------------
 
-export function filesDialog(unit) {
+// `cats`: the category list (for labels). `category`: start filtered to one file type.
+export function filesDialog(unit, cats, category = '') {
   const PAGE = 200;
   let offset = 0;
   let filter = '';
-  let page = { total: 0, rows: [] };
+  let page = { total: 0, excluded: 0, rows: [], extensions: [] };
+  const label = (id) => cats.find((c) => c.id === id)?.label || id;
+  const typeOpts = `<option value="">All types (${num(unit.file_count)})</option>`
+    + unit.breakdown.map((b) => `<option value="${esc(b.id)}" ${b.id === category ? 'selected' : ''}>${esc(label(b.id))} (${num(b.files)})</option>`).join('');
   const m = modal({
     title: `Choose files — ${unit.name}`,
     wide: true,
     body: `<div class="row gap mb-10">
-        <input class="flex-1" type="text" id="f-filter" placeholder="Filter by name or path…">
-        <button class="btn small" id="f-ex-page">Exclude shown</button>
-        <button class="btn small" id="f-in-page">Include shown</button>
+        <select id="f-cat" aria-label="File type">${typeOpts}</select>
+        <input class="flex-1" type="text" id="f-filter" placeholder="Filter by name, path or extension (e.g. .thm)…">
       </div>
-      <p class="small-text muted">Unchecked files are skipped. Excluded so far: <b id="f-excount">${num(unit.excluded_count)}</b>.</p>
+      <div class="ext-chips mb-10" id="f-exts"></div>
+      <div class="row gap wrap mb-10">
+        <span class="small-text muted flex-1" id="f-summary"></span>
+        <button class="btn small" id="f-ex-all">Exclude all matching</button>
+        <button class="btn small" id="f-in-all">Include all matching</button>
+      </div>
       <div class="scroll-52"><table class="grid"><thead><tr><th></th><th>File</th><th>Type</th><th class="num">Size</th><th>Modified</th></tr></thead><tbody id="f-rows"></tbody></table></div>
       <div class="row gap mt-10"><span class="muted small-text" id="f-range"></span><span class="spacer"></span>
         <button class="btn small" id="f-prev">Previous</button><button class="btn small" id="f-next">Next</button></div>`,
     buttons: [{ label: 'Done', cls: 'primary' }],
   });
+  const query = () => ({ unitId: unit.id, filter, category: category || null });
+  function summary() {
+    const what = category ? `${label(category)} files` : 'files';
+    $('#f-summary', m.el).textContent = `${num(page.total)} ${what}${filter ? ' matching' : ''} · ${num(page.excluded)} excluded (unchecked files are skipped)`;
+    $('#f-ex-all', m.el).disabled = page.total === 0 || page.excluded === page.total;
+    $('#f-in-all', m.el).disabled = page.excluded === 0;
+  }
   async function load() {
-    page = await guard(invoke('unit_files', { unitId: unit.id, offset, limit: PAGE, filter }));
+    page = await guard(invoke('unit_files', { ...query(), offset, limit: PAGE }));
     const tb = $('#f-rows', m.el);
     tb.innerHTML = page.rows.map((r, i) => `<tr class="${r.excluded ? 'excluded' : ''}">
         <td><input type="checkbox" data-i="${i}" ${r.excluded ? '' : 'checked'} aria-label="Include file"></td>
         <td class="mono">${esc(r.rel)} ${r.sensitive ? '<span class="badge warn">sensitive</span>' : ''}</td>
-        <td>${esc(r.category)}</td><td class="num">${bytes(r.size)}</td><td>${esc(date(r.mtime))}</td></tr>`).join('')
+        <td>${esc(label(r.category))}</td><td class="num">${bytes(r.size)}</td><td>${esc(date(r.mtime))}</td></tr>`).join('')
       || '<tr><td colspan="5" class="empty">No files match.</td></tr>';
+    $('#f-exts', m.el).innerHTML = page.extensions.map((e) => {
+      const ext = e.ext ? `.${e.ext}` : '(no extension)';
+      return `<button class="chip ${filter === ext ? 'on' : ''}" data-ext="${esc(e.ext ? ext : '')}" ${e.ext ? '' : 'disabled'} title="${bytes(e.bytes)}">${esc(ext)} <b>${num(e.files)}</b></button>`;
+    }).join('');
     $('#f-range', m.el).textContent = page.total ? `${num(offset + 1)}–${num(Math.min(offset + PAGE, page.total))} of ${num(page.total)}` : '';
     $('#f-prev', m.el).disabled = offset === 0;
     $('#f-next', m.el).disabled = offset + PAGE >= page.total;
+    summary();
     for (const cb of $$('input[data-i]', tb)) {
       cb.onchange = async () => {
         const r = page.rows[Number(cb.dataset.i)];
         await guard(invoke('set_files_excluded', { unitId: unit.id, rels: [r.rel], excluded: !cb.checked }));
         r.excluded = !cb.checked;
         cb.closest('tr').classList.toggle('excluded', r.excluded);
-        bump(r.excluded ? 1 : -1);
+        page.excluded += r.excluded ? 1 : -1;
+        summary();
       };
     }
+    for (const b of $$('[data-ext]', m.el)) {
+      b.onclick = () => { filter = filter === b.dataset.ext ? '' : b.dataset.ext; $('#f-filter', m.el).value = filter; offset = 0; load(); };
+    }
   }
-  let exCount = unit.excluded_count;
-  function bump(d) { exCount = Math.max(0, exCount + d); $('#f-excount', m.el).textContent = num(exCount); }
   async function setAll(excluded) {
-    const rels = page.rows.filter((r) => r.excluded !== excluded).map((r) => r.rel);
-    if (!rels.length) return;
-    await guard(invoke('set_files_excluded', { unitId: unit.id, rels, excluded }));
-    bump(excluded ? rels.length : -rels.length);
+    await guard(invoke('set_matching_excluded', { ...query(), excluded }));
     await load();
   }
   let t;
   $('#f-filter', m.el).oninput = (e) => { clearTimeout(t); t = setTimeout(() => { filter = e.target.value; offset = 0; load(); }, 250); };
+  $('#f-cat', m.el).onchange = (e) => { category = e.target.value; offset = 0; load(); };
   $('#f-prev', m.el).onclick = () => { offset = Math.max(0, offset - PAGE); load(); };
   $('#f-next', m.el).onclick = () => { offset += PAGE; load(); };
-  $('#f-ex-page', m.el).onclick = () => setAll(true);
-  $('#f-in-page', m.el).onclick = () => setAll(false);
+  $('#f-ex-all', m.el).onclick = () => setAll(true);
+  $('#f-in-all', m.el).onclick = () => setAll(false);
   load();
   return m.result;
 }
@@ -232,6 +252,7 @@ export async function settingsDialog(onSaved) {
         ${sel('theme', 'Appearance', [['system', 'Match system'], ['light', 'Light'], ['dark', 'Dark']])}
         ${chk('auto_accept_suggestions', 'Accept suggestions automatically', 'Queue every item with its suggested destination as soon as a scan finishes. You can still change queued items before they copy.')}
         ${chk('write_source_markers', 'Leave a marker file on source drives', 'Writes a small Gecko-Source-Info.json at the source root so the drive is recognised later. Never touches existing files; skipped on read-only media.')}
+        ${chk('write_source_duplicate_reports', 'Save a duplicate report on source drives', 'After each run, writes Gecko-Duplicates-….csv at the root of every source that had duplicates: each file, its hash, and the copy already on the master. Never replaces files; skipped on read-only media and in dry runs. The report is always in History too.')}
         <p class="muted small-text">Settings file: <span class="mono">${esc(info.settings_path)}</span></p>`;
     } else if (tab === 'organization') {
       body.innerHTML = `<p class="small-text muted">Rename folders, choose date organization, change which extensions belong where, or add your own categories.
@@ -327,6 +348,57 @@ export async function settingsDialog(onSaved) {
 // History & reports
 // ---------------------------------------------------------------------------------------
 
+async function exportAs(s, format) {
+  const stamp = new Date(s.started * 1000).toISOString().slice(0, 19).replace(/[:T]/g, '-');
+  const name = format === 'duplicates_csv' ? `gecko-duplicates-${stamp}.csv` : `gecko-report-${stamp}.${format}`;
+  const ext = name.split('.').pop();
+  const path = await dialog.save({ defaultPath: name, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
+  if (!path) return;
+  await guard(invoke('export_report', { sessionDir: s.dir, path, format }), `Report saved to ${path}`);
+}
+
+// Files a session didn't copy because identical content was already on the master.
+function duplicatesDialog(session) {
+  const PAGE = 200;
+  let offset = 0;
+  let filter = '';
+  const m = modal({
+    title: `Duplicates — ${date(session.started)}`,
+    wide: true,
+    body: `<div class="row gap mb-10">
+        <input class="flex-1" type="text" id="dp-filter" placeholder="Filter by file, drive, kept copy or hash…">
+        <button class="btn small" id="dp-csv">Export CSV</button>
+      </div>
+      <p class="small-text muted" id="dp-summary">Loading…</p>
+      <div class="scroll-52"><table class="grid dups"><thead><tr><th>Duplicate found</th><th class="num">Size</th><th>Hash (BLAKE3)</th><th>Kept copy on master</th><th>First found on</th></tr></thead><tbody id="dp-rows"></tbody></table></div>
+      <div class="row gap mt-10"><span class="muted small-text" id="dp-range"></span><span class="spacer"></span>
+        <button class="btn small" id="dp-prev">Previous</button><button class="btn small" id="dp-next">Next</button></div>`,
+    buttons: [{ label: 'Close', cls: 'primary' }],
+  });
+  async function load() {
+    const page = await guard(invoke('session_duplicates', { sessionDir: session.dir, offset, limit: PAGE, filter }));
+    if (!page) return;
+    $('#dp-summary', m.el).textContent = page.total
+      ? `${num(page.total)} duplicate${page.total === 1 ? '' : 's'}${filter ? ' matching' : ''} · ${bytes(page.total_bytes)} not copied again. Each was identical (same content hash) to a file already on the master.`
+      : filter ? 'No duplicates match.' : 'No duplicates in this run.';
+    $('#dp-rows', m.el).innerHTML = page.rows.map((r) => `<tr>
+        <td><b>${esc(r.source)}</b><div class="mono">${esc(r.path)}</div></td>
+        <td class="num">${bytes(r.size)}</td>
+        <td class="mono hash" title="${esc(r.hash || 'Not recorded for encrypted items or zipped folders')}">${r.hash ? `${esc(r.hash.slice(0, 16))}…` : '—'}</td>
+        <td class="mono">${esc(r.kept_at)}</td>
+        <td>${r.first_source ? `<b>${esc(r.first_source)}</b><div class="mono">${esc(r.first_path || '')}</div>` : '<span class="muted">—</span>'}</td></tr>`).join('');
+    $('#dp-range', m.el).textContent = page.total ? `${num(offset + 1)}–${num(Math.min(offset + PAGE, page.total))} of ${num(page.total)}` : '';
+    $('#dp-prev', m.el).disabled = offset === 0;
+    $('#dp-next', m.el).disabled = offset + PAGE >= page.total;
+  }
+  let t;
+  $('#dp-filter', m.el).oninput = (e) => { clearTimeout(t); t = setTimeout(() => { filter = e.target.value.trim(); offset = 0; load(); }, 250); };
+  $('#dp-prev', m.el).onclick = () => { offset = Math.max(0, offset - PAGE); load(); };
+  $('#dp-next', m.el).onclick = () => { offset += PAGE; load(); };
+  $('#dp-csv', m.el).onclick = () => exportAs(session, 'duplicates_csv');
+  load();
+}
+
 export async function historyDialog() {
   const sessions = await guard(invoke('sessions'));
   const m = modal({
@@ -340,23 +412,15 @@ export async function historyDialog() {
            <td>${esc(s.sources.join(', ') || '—')}</td>
            <td class="num"><button class="btn small" data-sum="${i}">Summary</button>
              <button class="btn small" data-html="${i}">HTML report</button>
-             <button class="btn small" data-csv="${i}">CSV</button></td></tr>`).join('')}
+             <button class="btn small" data-csv="${i}">CSV</button>
+             <button class="btn small" data-dups="${i}">Duplicates</button></td></tr>`).join('')}
          </tbody></table><div class="mt-14" id="h-sum"></div>`
       : '<p class="empty">No sessions yet. Open a master to see its history.</p>',
     buttons: [{ label: 'Close', cls: 'primary' }],
   });
-  async function exportAs(i, format) {
-    const s = sessions[i];
-    const stamp = new Date(s.started * 1000).toISOString().slice(0, 19).replace(/[:T]/g, '-');
-    const path = await dialog.save({
-      defaultPath: `gecko-report-${stamp}.${format}`,
-      filters: [{ name: format.toUpperCase(), extensions: [format] }],
-    });
-    if (!path) return;
-    await guard(invoke('export_report', { sessionDir: s.dir, path, format }), `Report saved to ${path}`);
-  }
-  for (const b of $$('[data-html]', m.el)) b.onclick = () => exportAs(Number(b.dataset.html), 'html');
-  for (const b of $$('[data-csv]', m.el)) b.onclick = () => exportAs(Number(b.dataset.csv), 'csv');
+  for (const b of $$('[data-dups]', m.el)) b.onclick = () => duplicatesDialog(sessions[Number(b.dataset.dups)]);
+  for (const b of $$('[data-html]', m.el)) b.onclick = () => exportAs(sessions[Number(b.dataset.html)], 'html');
+  for (const b of $$('[data-csv]', m.el)) b.onclick = () => exportAs(sessions[Number(b.dataset.csv)], 'csv');
   for (const b of $$('[data-sum]', m.el)) b.onclick = async () => {
     const sum = await guard(invoke('report_summary', { sessionDir: sessions[Number(b.dataset.sum)].dir }));
     $('#h-sum', m.el).innerHTML = `<h3 class="mb-6">Session ${esc(sum.session_id.slice(0, 8))}</h3>

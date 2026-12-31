@@ -4,14 +4,16 @@
 //! desktop app and the `gecko` command-line tool both drive it through [`engine::Engine`].
 //!
 //! Safety guarantees:
-//! - Sources are only ever opened for reading (the optional source marker file is the
-//!   single, opt-out exception, and it never replaces existing files).
+//! - Sources are only ever opened for reading. The exceptions, both opt-out and never
+//!   replacing existing files, are the source marker file and a per-run duplicate report
+//!   (`Gecko-Duplicates-<session>.csv`) at the source root.
 //! - Nothing on the master is ever overwritten or deleted; new files are written to a
 //!   temporary name and moved into place atomically.
 //! - Every stored file is content-hashed (BLAKE3) for deduplication and verification.
 
 pub mod catalog;
 pub mod categories;
+pub mod connection;
 pub mod copy;
 pub mod crypto;
 pub mod drives;

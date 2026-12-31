@@ -27,7 +27,9 @@ memory cards and folders, one after another. Gecko:
 - **Copies everything onto the master exactly once.** Files are compared by content (BLAKE3
   hash), not by name, so duplicates across drives and years are skipped. Gecko records where
   each one was found.
-- **Organizes as it goes.** Photos and videos can go into `Photos/2019/2019-07`, documents
+- **Organizes as it goes.** Photos and videos go into `Photos/<folder name>` and
+  `Videos/<folder name>` (or by date, like `Photos/2019/2019-07`, if you prefer). A folder
+  that mixes types can be split so each type lands in its own category. Documents go
   into `Documents`, software projects stay intact under `Projects`, and mixed folders keep
   their original structure under `Drive Archives/<drive>`. You can rename every folder and
   add your own categories.
@@ -47,7 +49,7 @@ memory cards and folders, one after another. Gecko:
 
 | | |
 |---|---|
-| **Sources are read-only** | Gecko only reads from source drives. The one exception, which you can turn off, is a small `Gecko-Source-Info.json` added at the source root so the drive is recognised later. Gecko never modifies or deletes existing files. |
+| **Sources are read-only** | Gecko only reads from source drives. The two exceptions, both of which you can turn off, are a small `Gecko-Source-Info.json` added at the source root so the drive is recognised later, and after a run a `Gecko-Duplicates-<run>.csv` listing that drive's files that were already on the master. Gecko never modifies or deletes existing files. |
 | **Nothing is overwritten** | New files are written to `.gecko/tmp`, verified, then moved into place with a no-clobber link or rename. A name clash becomes `name (2).ext`. |
 | **Nothing is deleted** | Gecko has no code path that deletes user files on either side. The only files it ever removes are its own temporary copies. |
 | **Verified copies** | Every file is hashed while copying and, by default, read back and hashed again. |
@@ -80,8 +82,8 @@ In short:
 
 ```text
 Backup Master/
-├─ Photos/2019/2019-07/…          Videos/…   Music/…   Audio/…   Documents/…   eBooks/…
-├─ Design/…   3D & CAD/…   Applications/…   Archives & Disk Images/…   Email & Contacts/…
+├─ Photos/Alaska Pictures/…        Videos/…   Music/…   Audio/…   Documents/…   eBooks/…
+├─ Design/…   3D & CAD/…   Applications/…   Games/…   Archives & Disk Images/…   Email & Contacts/…
 ├─ Fonts/…   Data/…   Code/…   Other/…
 ├─ Projects/<project>/…            software projects kept intact (+ node_modules.zip)
 ├─ System Backups/…                Time Machine, Windows Image Backup… kept exactly as found
