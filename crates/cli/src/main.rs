@@ -113,6 +113,21 @@ fn cmd_drives() -> Result<ExitCode, String> {
         if d.drive.read_only {
             flags.push("read-only".into());
         }
+        if let Some(c) = &d.drive.connection {
+            let mut link = c.bus.clone().unwrap_or_default();
+            if let Some(bps) = c.link_bps {
+                link = format!(
+                    "{link}@{}",
+                    gecko_core::connection::human_bps(bps).replace(' ', "")
+                );
+            }
+            if !link.is_empty() {
+                flags.push(link);
+            }
+            if c.slow {
+                flags.push("SLOW-LINK".into());
+            }
+        }
         if d.master.is_some() {
             flags.push("gecko-master".into());
         }
@@ -205,6 +220,19 @@ fn describe(d: &gecko_core::plan::Decision) -> String {
         Action::Custom { path } => format!("custom: {path}"),
         Action::Zip => "zip".into(),
         Action::Skip => "skip".into(),
+        Action::ByType { routes } => {
+            let parts: Vec<String> = routes
+                .iter()
+                .map(|r| {
+                    let to = describe(&gecko_core::plan::Decision {
+                        action: r.action.clone(),
+                        encrypt: EncryptMode::Plain,
+                    });
+                    format!("{} → {to}", r.cat)
+                })
+                .collect();
+            format!("by type: {}", parts.join(", "))
+        }
     };
     match d.encrypt {
         EncryptMode::Plain => a,

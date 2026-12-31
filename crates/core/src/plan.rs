@@ -31,6 +31,9 @@ pub enum UnitKind {
     GameLibrary,
     /// Folder of keys / credentials / wallets.
     Sensitive,
+    /// Photos, videos and/or music together (e.g. a phone's camera folder); each type is
+    /// suggested to go to its own category.
+    Media,
     /// Mixed content kept with its original structure.
     Mixed,
 }
@@ -49,6 +52,34 @@ pub enum Action {
     Zip,
     /// Leave it out.
     Skip,
+    /// Each file type goes its own way (photos to Photos, videos to Videos, ...). Files of
+    /// a type without a route keep the original structure under Drive Archives.
+    ByType { routes: Vec<TypeRoute> },
+}
+
+/// Where the files of one category go inside an [`Action::ByType`] decision.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TypeRoute {
+    /// Category id of the files this route applies to.
+    pub cat: String,
+    /// `Category`, `KeepStructure`, `Custom` or `Skip`.
+    pub action: Action,
+}
+
+static KEEP_STRUCTURE: Action = Action::KeepStructure;
+
+impl Action {
+    /// The action that applies to a file of category `file_cat`.
+    pub fn for_file(&self, file_cat: &str) -> &Action {
+        match self {
+            Action::ByType { routes } => routes
+                .iter()
+                .find(|r| r.cat == file_cat)
+                .map(|r| &r.action)
+                .unwrap_or(&KEEP_STRUCTURE),
+            a => a,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +188,9 @@ pub fn unit_file_indices<'a>(
         })
     })
 }
+
+/// Categories that are sorted by type when they share a folder.
+const MEDIA: [&str; 4] = [ids::PHOTOS, ids::VIDEOS, ids::MUSIC, ids::AUDIO];
 
 struct Builder<'a> {
     scan: &'a SourceScan,
@@ -278,6 +312,28 @@ impl Builder<'_> {
         Some((idx as u16, byte_share, file_share))
     }
 
+    /// Share of a folder's bytes and files made up of enabled media categories.
+    fn media_share(&self, dir: &str) -> (f64, f64) {
+        let Some(d) = self.scan.dirs.get(dir) else {
+            return (0.0, 0.0);
+        };
+        let (mut files, mut bytes) = (0u64, 0u64);
+        for id in MEDIA {
+            let Some(i) = self.cls.index_of(id) else {
+                continue;
+            };
+            if !self.cls.get(id).map(|c| c.enabled).unwrap_or(false) {
+                continue;
+            }
+            files += d.cat_files.get(i as usize).copied().unwrap_or(0);
+            bytes += d.cat_bytes.get(i as usize).copied().unwrap_or(0);
+        }
+        (
+            bytes as f64 / d.bytes.max(1) as f64,
+            files as f64 / d.files.max(1) as f64,
+        )
+    }
+
     fn visit(&mut self, dir: &str, depth: u32, parent_is_project: bool) {
         let Some(info) = self.scan.dirs.get(dir) else {
             return;
@@ -333,6 +389,17 @@ impl Builder<'_> {
                 self.units[idx].children_dirs = carved;
                 return;
             }
+        }
+
+        let (media_bytes, media_files) = self.media_share(dir);
+        let th = self.settings.homogeneous_threshold;
+        if media_bytes >= th && media_files >= th.min(0.75) {
+            let idx = self.push(dir, UnitKind::Media, None, None);
+            let pid = self.units[idx].id;
+            let mut carved = vec![];
+            self.carve_packages(dir, false, pid, &mut carved);
+            self.units[idx].children_dirs = carved;
+            return;
         }
 
         if !dir.is_empty() {
@@ -426,7 +493,6 @@ fn fill_stats(u: &mut Unit, scan: &SourceScan, cls: &Classifier, settings: &Sett
         })
         .collect();
     breakdown.sort_by_key(|c| std::cmp::Reverse(c.bytes));
-    breakdown.truncate(6);
     u.breakdown = breakdown;
     if u.kind == UnitKind::Sensitive {
         u.sensitive_reason = sensitive_dir_reason(file_name(&u.key.dir)).map(str::to_string);
@@ -445,6 +511,61 @@ fn category_action(cls: &Classifier, id: &str) -> Action {
     Action::Category {
         id: id.to_string(),
         date_mode,
+    }
+}
+
+/// Enabled media categories present in a unit, largest first.
+fn media_types(u: &Unit, cls: &Classifier) -> Vec<String> {
+    u.breakdown
+        .iter()
+        .filter(|c| MEDIA.contains(&c.id.as_str()))
+        .filter(|c| cls.get(&c.id).map(|d| d.enabled).unwrap_or(false))
+        .map(|c| c.id.clone())
+        .collect()
+}
+
+/// A split decision that routes every file type of the unit to its own category. Types
+/// without a usable category (Other, disabled ones) follow the unit's main type.
+pub fn by_type_action(u: &Unit, cls: &Classifier) -> Action {
+    let usable = |id: &str| {
+        id != ids::OTHER
+            && cls
+                .get(id)
+                .map(|c| c.enabled && !c.extensions.is_empty())
+                .unwrap_or(false)
+    };
+    let main = u
+        .breakdown
+        .iter()
+        .find(|c| usable(&c.id))
+        .map(|c| c.id.clone());
+    let routes = u
+        .breakdown
+        .iter()
+        .map(|c| {
+            let target = if usable(&c.id) {
+                Some(c.id.as_str())
+            } else {
+                main.as_deref()
+            };
+            TypeRoute {
+                cat: c.id.clone(),
+                action: match target {
+                    Some(t) => category_action(cls, t),
+                    None => Action::KeepStructure,
+                },
+            }
+        })
+        .collect();
+    Action::ByType { routes }
+}
+
+fn join_words(w: &[String]) -> String {
+    match w {
+        [] => String::new(),
+        [a] => a.clone(),
+        [a, b] => format!("{a} and {b}"),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
 }
 
@@ -522,7 +643,24 @@ fn suggest(u: &Unit, cls: &Classifier, s: &Settings) -> (Decision, String) {
             d(category_action(cls, ids::PROJECTS), enc_some),
             "Looks like a project (build or version-control files found) — kept intact.".into(),
         ),
-        UnitKind::Homogeneous | UnitKind::Loose if enabled(&dominant) && dominant != ids::OTHER => {
+        UnitKind::Homogeneous | UnitKind::Media if media_types(u, cls).len() >= 2 =>
+        {
+            let media = media_types(u, cls);
+            let labels: Vec<String> = media
+                .iter()
+                .filter_map(|id| cls.get(id).map(|c| c.label.to_lowercase()))
+                .collect();
+            (
+                d(by_type_action(u, cls), enc_some),
+                format!(
+                    "Contains {} — each type goes to its own category.",
+                    join_words(&labels)
+                ),
+            )
+        }
+        UnitKind::Homogeneous | UnitKind::Loose | UnitKind::Media
+            if enabled(&dominant) && dominant != ids::OTHER =>
+        {
             (
                 d(category_action(cls, &dominant), enc_some),
                 format!(
@@ -601,7 +739,7 @@ pub fn unit_container(unit: &Unit, action: &Action, ctx: &DestContext) -> String
     let raw = match action {
         Action::Category { id, .. } => folder(id),
         Action::Custom { path } => path.clone(),
-        Action::KeepStructure | Action::Zip | Action::Skip => {
+        Action::KeepStructure | Action::Zip | Action::Skip | Action::ByType { .. } => {
             let parent = if unit.key.loose_cat.is_some() {
                 unit.key.dir.as_str()
             } else {
@@ -623,7 +761,9 @@ pub fn unit_container(unit: &Unit, action: &Action, ctx: &DestContext) -> String
 }
 
 /// Destination (relative to master root) for one file of a unit copied individually.
-/// `date_ts` is the capture/modification time used for date-based layouts.
+/// `date_ts` is the capture/modification time used for date-based layouts. For
+/// [`Action::ByType`], resolve the file's route with [`Action::for_file`] first;
+/// unresolved, the file keeps its original structure.
 pub fn file_dest(
     unit: &Unit,
     action: &Action,
@@ -650,7 +790,7 @@ pub fn file_dest(
         }
         Action::Category { id, .. } => format!("{}/{}/{}", folder(id), base, within),
         Action::Custom { path } => format!("{}/{}/{}", path, base, within),
-        Action::KeepStructure | Action::Zip | Action::Skip => {
+        Action::KeepStructure | Action::Zip | Action::Skip | Action::ByType { .. } => {
             format!(
                 "{}/{}/{}",
                 folder(ids::DRIVE_ARCHIVES),
@@ -751,6 +891,64 @@ mod tests {
         assert_eq!(
             unit_container(u, &Action::Zip, &ctx),
             "Drive Archives/OldDrive"
+        );
+    }
+
+    #[test]
+    fn media_folder_is_split_by_type_under_its_own_name() {
+        let t = crate::testutil::TempDir::new("media");
+        for i in 0..6 {
+            t.write(&format!("Alaska Pictures/IMG_{i}.jpg"), &[1u8; 300]);
+        }
+        t.write("Alaska Pictures/clip.mp4", &[2u8; 2000]);
+        t.write("Alaska Pictures/notes.txt", b"bears");
+        t.write("Alaska Pictures/readme.pdf", &[0u8; 10]);
+        t.write("cv.pdf", &[0u8; 5000]);
+        let (_scan, units, c) = build(&t);
+        let u = units.iter().find(|u| u.name == "Alaska Pictures").unwrap();
+        assert_eq!(u.kind, UnitKind::Media);
+        let Action::ByType { routes } = &u.suggestion.action else {
+            panic!("expected a split, got {:?}", u.suggestion.action);
+        };
+        let to = |cat: &str| &routes.iter().find(|r| r.cat == cat).unwrap().action;
+        assert!(
+            matches!(to("photos"), Action::Category { id, date_mode: DateMode::KeepFolders } if id == "photos")
+        );
+        assert!(matches!(to("videos"), Action::Category { id, .. } if id == "videos"));
+        assert!(matches!(to("documents"), Action::Category { id, .. } if id == "documents"));
+
+        let ctx = DestContext {
+            cls: &c,
+            source_label: "OldDrive",
+        };
+        let a = &u.suggestion.action;
+        let dest = |rel: &str, cat: &str| file_dest(u, a.for_file(cat), rel, 0, &ctx);
+        assert_eq!(
+            dest("Alaska Pictures/IMG_0.jpg", "photos"),
+            "Photos/Alaska Pictures/IMG_0.jpg"
+        );
+        assert_eq!(
+            dest("Alaska Pictures/clip.mp4", "videos"),
+            "Videos/Alaska Pictures/clip.mp4"
+        );
+        // A type without a route keeps its original structure.
+        assert_eq!(
+            Action::ByType { routes: vec![] }.for_file("photos"),
+            &Action::KeepStructure
+        );
+    }
+
+    #[test]
+    fn single_type_folder_is_not_split() {
+        let t = crate::testutil::TempDir::new("onlyphotos");
+        for i in 0..4 {
+            t.write(&format!("Trip/a{i}.jpg"), b"x");
+        }
+        t.write("manual.pdf", &[0u8; 100]);
+        let (_scan, units, _c) = build(&t);
+        let u = units.iter().find(|u| u.name == "Trip").unwrap();
+        assert!(
+            matches!(&u.suggestion.action, Action::Category { id, date_mode: DateMode::KeepFolders } if id == "photos")
         );
     }
 }

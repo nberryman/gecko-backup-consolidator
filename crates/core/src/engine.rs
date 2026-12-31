@@ -204,6 +204,7 @@ pub struct MasterView {
     pub free_bytes: u64,
     pub file_system: String,
     pub drive_name: String,
+    pub connection: Option<crate::connection::Connection>,
     pub encryption_enabled: bool,
     pub unlocked: bool,
     pub catalog: CatalogStats,
@@ -220,6 +221,7 @@ pub struct SourceView {
     pub free_bytes: u64,
     pub used_bytes: u64,
     pub file_system: String,
+    pub connection: Option<crate::connection::Connection>,
     pub status: SourceStatus,
     pub progress: ScanProgress,
     pub files: u64,
@@ -315,7 +317,19 @@ pub struct FileRow {
 #[derive(Serialize)]
 pub struct FilePage {
     pub total: u64,
+    /// How many of the `total` matching files are excluded.
+    pub excluded: u64,
     pub rows: Vec<FileRow>,
+    /// File extensions among the matching files, most common first.
+    pub extensions: Vec<ExtCount>,
+}
+
+#[derive(Serialize)]
+pub struct ExtCount {
+    /// Lowercase, without the dot; empty for files without an extension.
+    pub ext: String,
+    pub files: u64,
+    pub bytes: u64,
 }
 
 #[derive(Serialize)]
@@ -351,8 +365,15 @@ struct RunCtx {
 }
 
 enum FileOutcome {
-    Copied { dest: String, encrypted: bool },
-    Duplicate { of: String },
+    Copied {
+        dest: String,
+        encrypted: bool,
+    },
+    /// `h`: content hash (hex) to show in reports, when it may be shown.
+    Duplicate {
+        of: String,
+        h: Option<String>,
+    },
     Already,
     Skipped(String),
     Failed(String),
@@ -853,20 +874,23 @@ impl Engine {
 
     fn validate_decision(&self, d: &Decision, cls: &Classifier) -> Result<Decision, String> {
         let mut d = d.clone();
-        match &mut d.action {
-            Action::Category { id, .. } => {
-                if cls.get(id).is_none() {
-                    return Err(format!("Unknown category \"{id}\"."));
-                }
+        validate_action(&mut d.action, cls)?;
+        if let Action::ByType { routes } = &mut d.action {
+            if d.encrypt == EncryptMode::All {
+                return Err(
+                    "\"Encrypt everything\" stores a folder as one zip, so it can't be split by type."
+                        .into(),
+                );
             }
-            Action::Custom { path } => {
-                let clean = util::sanitize_rel(path.trim().trim_matches(['/', '\\']));
-                if clean.is_empty() || clean == "_" || clean.split('/').any(|c| c == ".gecko") {
-                    return Err("Enter a folder name inside the master.".into());
+            for r in routes.iter_mut() {
+                if matches!(r.action, Action::Zip | Action::ByType { .. }) {
+                    return Err("Each file type needs a category, folder or skip.".into());
                 }
-                *path = clean;
+                validate_action(&mut r.action, cls)?;
             }
-            _ => {}
+            if routes.iter().all(|r| r.action == Action::Skip) {
+                d.action = Action::Skip;
+            }
         }
         Ok(d)
     }
@@ -952,15 +976,14 @@ impl Engine {
         Ok(())
     }
 
-    /// Lists files of a unit (paged, optional case-insensitive filter).
-    pub fn unit_files(
-        &self,
+    /// Indices of a unit's files whose path contains `filter` (case-insensitive) and, if
+    /// given, whose category is `category`.
+    fn matching_files(
+        st: &State,
         unit_id: u64,
-        offset: usize,
-        limit: usize,
         filter: &str,
-    ) -> Result<FilePage, String> {
-        let st = self.state();
+        category: Option<&str>,
+    ) -> Result<(Arc<SourceScan>, Vec<usize>), String> {
         let u = st
             .units
             .iter()
@@ -972,28 +995,111 @@ impl Engine {
             .find(|s| s.id == u.key.source_id)
             .and_then(|s| s.scan.clone())
             .ok_or("Source no longer available.")?;
-        let cls = st.classifier.clone();
+        let cls = &st.classifier;
+        let cat = match category {
+            Some(c) => Some(
+                cls.index_of(c)
+                    .ok_or(format!("Unknown category \"{c}\"."))?,
+            ),
+            None => None,
+        };
         let filter = filter.to_lowercase();
-        let mut total = 0u64;
-        let mut rows = vec![];
-        for i in plan::unit_file_indices(&scan, &u.key, &u.children_dirs, &cls) {
+        let idx = plan::unit_file_indices(&scan, &u.key, &u.children_dirs, cls)
+            .filter(|&i| {
+                let f = &scan.files[i];
+                cat.is_none_or(|c| f.cat == c)
+                    && (filter.is_empty() || f.rel.to_lowercase().contains(&filter))
+            })
+            .collect();
+        Ok((scan, idx))
+    }
+
+    /// Lists files of a unit (paged, optional case-insensitive filter and category).
+    pub fn unit_files(
+        &self,
+        unit_id: u64,
+        offset: usize,
+        limit: usize,
+        filter: &str,
+        category: Option<&str>,
+    ) -> Result<FilePage, String> {
+        let st = self.state();
+        let (scan, idx) = Self::matching_files(&st, unit_id, filter, category)?;
+        let u = st
+            .units
+            .iter()
+            .find(|u| u.id == unit_id)
+            .ok_or("Unknown item.")?;
+        let cls = &st.classifier;
+        let mut exts: HashMap<String, (u64, u64)> = HashMap::new();
+        let mut excluded = 0;
+        for &i in &idx {
             let f = &scan.files[i];
-            if !filter.is_empty() && !f.rel.to_lowercase().contains(&filter) {
-                continue;
+            let e = exts
+                .entry(util::ext_lower(util::file_name(&f.rel)))
+                .or_default();
+            e.0 += 1;
+            e.1 += f.size;
+            if u.excluded_files.contains(&f.rel) {
+                excluded += 1;
             }
-            if total as usize >= offset && rows.len() < limit.min(1000) {
-                rows.push(FileRow {
+        }
+        let mut extensions: Vec<ExtCount> = exts
+            .into_iter()
+            .map(|(ext, (files, bytes))| ExtCount { ext, files, bytes })
+            .collect();
+        extensions.sort_by(|a, b| b.files.cmp(&a.files).then(a.ext.cmp(&b.ext)));
+        extensions.truncate(24);
+        let rows = idx
+            .iter()
+            .skip(offset)
+            .take(limit.min(1000))
+            .map(|&i| {
+                let f = &scan.files[i];
+                FileRow {
                     rel: f.rel.clone(),
                     size: f.size,
                     mtime: f.mtime,
                     category: cls.id_of(f.cat).to_string(),
                     sensitive: f.sensitive,
                     excluded: u.excluded_files.contains(&f.rel),
-                });
-            }
-            total += 1;
-        }
-        Ok(FilePage { total, rows })
+                }
+            })
+            .collect();
+        Ok(FilePage {
+            total: idx.len() as u64,
+            excluded,
+            rows,
+            extensions,
+        })
+    }
+
+    /// Excludes or re-includes every file of a unit matching `filter` and `category` (the
+    /// same matching as [`Engine::unit_files`]). Returns how many files changed.
+    pub fn set_matching_excluded(
+        &self,
+        unit_id: u64,
+        filter: &str,
+        category: Option<&str>,
+        excluded: bool,
+    ) -> Result<u64, String> {
+        let rels: Vec<String> = {
+            let st = self.state();
+            let (scan, idx) = Self::matching_files(&st, unit_id, filter, category)?;
+            idx.iter().map(|&i| scan.files[i].rel.clone()).collect()
+        };
+        let before = self.excluded_count(unit_id);
+        self.set_files_excluded(unit_id, &rels, excluded)?;
+        Ok(before.abs_diff(self.excluded_count(unit_id)))
+    }
+
+    fn excluded_count(&self, unit_id: u64) -> u64 {
+        self.state()
+            .units
+            .iter()
+            .find(|u| u.id == unit_id)
+            .map(|u| u.excluded_count)
+            .unwrap_or(0)
     }
 
     /// Excludes (skips) or re-includes individual files of a unit.
@@ -1050,9 +1156,14 @@ impl Engine {
             else {
                 continue;
             };
+            let action = &u.effective().action;
             let idx: Vec<usize> =
                 plan::unit_file_indices(scan, &u.key, &u.children_dirs, &st.classifier)
-                    .filter(|&i| !u.excluded_files.contains(&scan.files[i].rel))
+                    .filter(|&i| {
+                        let f = &scan.files[i];
+                        !u.excluded_files.contains(&f.rel)
+                            && *action.for_file(st.classifier.id_of(f.cat)) != Action::Skip
+                    })
                     .collect();
             out.push((u, scan, idx));
         }
@@ -1536,12 +1647,6 @@ impl Engine {
             .iter()
             .any(|u| matches!(u.status, UnitStatus::Pending | UnitStatus::Queued));
         let dry = st.run.dry_run;
-        let status = if cancelled {
-            RunStatus::Cancelled
-        } else {
-            RunStatus::Done
-        };
-        st.run.status = status;
         let t = st.run.totals.clone();
         let msg = if dry {
             format!(
@@ -1605,8 +1710,40 @@ impl Engine {
                 "completed"
             });
             self.update_master_info();
+            self.write_source_duplicate_reports();
         }
+        // Only now, with every marker and report written, is the run reported as finished:
+        // the CLI exits as soon as it sees this.
+        self.state().run.status = if cancelled {
+            RunStatus::Cancelled
+        } else {
+            RunStatus::Done
+        };
         self.bump();
+    }
+
+    /// Leaves a CSV of each drive's duplicates on that drive (opt-out in Settings).
+    fn write_source_duplicate_reports(&self) {
+        if !self.settings().write_source_duplicate_reports {
+            return;
+        }
+        let (session_dir, sources) = {
+            let st = self.state();
+            let Some(dir) = st.run.session_dir.clone() else {
+                return;
+            };
+            let srcs: Vec<(String, PathBuf)> = st
+                .sources
+                .iter()
+                .filter(|s| s.status == SourceStatus::Ready)
+                .map(|s| (s.id.clone(), s.root.clone()))
+                .collect();
+            (dir, srcs)
+        };
+        for (id, root) in sources {
+            // Read-only media or a full drive: skipped by design; the report stays in History.
+            let _ = crate::report::write_source_duplicates(&session_dir, &id, &root);
+        }
     }
 
     fn update_source_markers(&self, status: &str) {
@@ -1785,6 +1922,8 @@ impl Engine {
                     *lock(&slot.name) = util::file_name(&f.rel).to_string();
                     let outcome = if unit.excluded_files.contains(&f.rel) {
                         FileOutcome::Skipped("excluded by user".into())
+                    } else if *d.action.for_file(ctx.cls.id_of(f.cat)) == Action::Skip {
+                        FileOutcome::Skipped("file type skipped by user".into())
                     } else {
                         self.process_file(job, ctx, fi, &slot.counter)
                     };
@@ -1813,11 +1952,12 @@ impl Engine {
                 enc: *encrypted,
                 ts,
             },
-            FileOutcome::Duplicate { of } => JournalEvent::Duplicate {
+            FileOutcome::Duplicate { of, h } => JournalEvent::Duplicate {
                 src: job.source_id.clone(),
                 o: f.rel.clone(),
                 s: f.size,
                 of: of.clone(),
+                h: h.clone(),
                 ts,
             },
             FileOutcome::Already => JournalEvent::AlreadyConsolidated {
@@ -1885,22 +2025,21 @@ impl Engine {
 
     /// Destination for a file, honouring a parent project's decision for package folders
     /// that are copied as plain files.
-    fn file_dest(&self, job: &Job, ctx: &RunCtx, rel: &str, date_ts: i64) -> String {
+    fn file_dest(&self, job: &Job, ctx: &RunCtx, f: &scan::ScannedFile, date_ts: i64) -> String {
         let dctx = DestContext {
             cls: &ctx.cls,
             source_label: &job.source_label,
         };
+        let rel = f.rel.as_str();
         if job.decision.action == Action::KeepStructure {
             if let Some((parent, pd)) = &job.parent_decision {
-                if pd.action != Action::Skip
-                    && pd.action != Action::Zip
-                    && !is_date_based(&pd.action)
-                {
+                if inherits_parent_folder(&pd.action) {
                     return plan::file_dest(parent, &pd.action, rel, date_ts, &dctx);
                 }
             }
         }
-        plan::file_dest(&job.unit, &job.decision.action, rel, date_ts, &dctx)
+        let action = job.decision.action.for_file(ctx.cls.id_of(f.cat));
+        plan::file_dest(&job.unit, action, rel, date_ts, &dctx)
     }
 
     fn check_space(&self, size: u64, ctx: &RunCtx) -> Result<(), String> {
@@ -1927,7 +2066,7 @@ impl Engine {
     }
 
     fn date_for(&self, ctx: &RunCtx, job: &Job, abs: &Path, f: &scan::ScannedFile) -> i64 {
-        let action = &job.decision.action;
+        let action = job.decision.action.for_file(ctx.cls.id_of(f.cat));
         if let Action::Category { id, date_mode } = action {
             if *date_mode != DateMode::KeepFolders
                 && ctx.settings.use_exif_dates
@@ -1972,7 +2111,7 @@ impl Engine {
             );
         }
         let date_ts = self.date_for(ctx, job, &abs, f);
-        let mut dest = self.file_dest(job, ctx, &f.rel, date_ts);
+        let mut dest = self.file_dest(job, ctx, f, date_ts);
         if encrypt {
             dest.push_str(".zip");
         }
@@ -1998,13 +2137,17 @@ impl Engine {
             }
         }
         if let Some(h) = pre_hash {
-            if let Some(found) = self.find_duplicate(&h, ctx) {
+            if let Some((found, keyed)) = self.find_duplicate(&h, ctx) {
                 self.add_origin(&h, job, f, ctx);
-                return FileOutcome::Duplicate { of: found };
+                return FileOutcome::Duplicate {
+                    of: found,
+                    h: (!keyed && !encrypt).then(|| hash_hex(&h)),
+                };
             }
             if ctx.dry_run && !lock(&ctx.dry_seen).insert(h) {
                 return FileOutcome::Duplicate {
                     of: "(earlier in this run)".into(),
+                    h: (!encrypt).then(|| hash_hex(&h)),
                 };
             }
         }
@@ -2099,15 +2242,17 @@ impl Engine {
         self.commit(job, ctx, f, &tmp, &dest, hash, encrypt)
     }
 
-    fn find_duplicate(&self, h: &Hash, ctx: &RunCtx) -> Option<String> {
+    /// Where identical content is stored, and whether it matched an encrypted (keyed)
+    /// entry.
+    fn find_duplicate(&self, h: &Hash, ctx: &RunCtx) -> Option<(String, bool)> {
         let cat = lock(&self.inner.catalog);
         let c = cat.as_ref()?;
         if let Some(s) = c.lookup(h) {
-            return Some(s.path.clone());
+            return Some((s.path.clone(), false));
         }
         if let Some(k) = &ctx.key {
             if let Some(s) = c.lookup(&k.keyed(h)) {
-                return Some(s.path.clone());
+                return Some((s.path.clone(), true));
             }
         }
         None
@@ -2150,7 +2295,11 @@ impl Engine {
             return FileOutcome::Failed("Catalog not open.".into());
         };
         // Another worker stored identical content meanwhile: discard our temp copy.
-        if let Some(s) = cat.lookup(&key_hash).or_else(|| cat.lookup(&hash)) {
+        let found = cat
+            .lookup(&key_hash)
+            .map(|s| (s, encrypted))
+            .or_else(|| cat.lookup(&hash).map(|s| (s, false)));
+        if let Some((s, keyed)) = found {
             let of = s.path.clone();
             let _ = std::fs::remove_file(tmp);
             let _ = cat.append(Record::Origin {
@@ -2161,7 +2310,10 @@ impl Engine {
                 m: f.mtime,
                 ts: now_unix(),
             });
-            return FileOutcome::Duplicate { of };
+            return FileOutcome::Duplicate {
+                of,
+                h: (!keyed).then(|| hash_hex(&hash)),
+            };
         }
         let root = &ctx.paths.root;
         let mut attempt = 0;
@@ -2259,10 +2411,7 @@ impl Engine {
 
         // Container: parent's folder for package folders, otherwise per action.
         let container = match &job.parent_decision {
-            Some((parent, pd))
-                if !matches!(pd.action, Action::Skip | Action::Zip)
-                    && !is_date_based(&pd.action) =>
-            {
+            Some((parent, pd)) if inherits_parent_folder(&pd.action) => {
                 // Where the folder itself would land inside the parent; the zip goes beside it.
                 let folder = plan::file_dest(parent, &pd.action, &unit.key.dir, 0, &dctx);
                 util::parent_rel(&folder).to_string()
@@ -2279,6 +2428,7 @@ impl Engine {
                     o: unit.key.dir.clone(),
                     s: total,
                     of: of.clone(),
+                    h: None,
                     ts,
                 },
                 (Ok(p), None) => JournalEvent::Zipped {
@@ -2570,6 +2720,7 @@ impl Engine {
             free_bytes: m.space.free_bytes,
             file_system: m.space.file_system.clone(),
             drive_name: m.space.drive_name.clone(),
+            connection: m.space.connection.clone(),
             encryption_enabled: m.paths.crypto().is_file(),
             unlocked: st.key.is_some(),
             catalog: lock(&self.inner.catalog)
@@ -2597,6 +2748,7 @@ impl Engine {
                     free_bytes: s.space.free_bytes,
                     used_bytes: s.space.total_bytes.saturating_sub(s.space.free_bytes),
                     file_system: s.space.file_system.clone(),
+                    connection: s.space.connection.clone(),
                     status: s.status,
                     progress: s.progress.clone(),
                     files: s
@@ -2821,8 +2973,34 @@ impl Engine {
     }
 }
 
+fn validate_action(a: &mut Action, cls: &Classifier) -> Result<(), String> {
+    match a {
+        Action::Category { id, .. } => {
+            if cls.get(id).is_none() {
+                return Err(format!("Unknown category \"{id}\"."));
+            }
+        }
+        Action::Custom { path } => {
+            let clean = util::sanitize_rel(path.trim().trim_matches(['/', '\\']));
+            if clean.is_empty() || clean == "_" || clean.split('/').any(|c| c == ".gecko") {
+                return Err("Enter a folder name inside the master.".into());
+            }
+            *path = clean;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn is_date_based(a: &Action) -> bool {
     matches!(a, Action::Category { date_mode, .. } if *date_mode != DateMode::KeepFolders)
+}
+
+/// Whether a package folder inside a unit with this decision lands inside the unit's own
+/// folder on the master. A split unit has no single folder, so its packages fall back to
+/// their own decision.
+fn inherits_parent_folder(a: &Action) -> bool {
+    !matches!(a, Action::Skip | Action::Zip | Action::ByType { .. }) && !is_date_based(a)
 }
 
 /// Blocks until the engine reaches a terminal run state (used by the CLI and tests).
@@ -2864,6 +3042,7 @@ mod tests {
         Settings {
             allow_system_drive_as_master: true,
             write_source_markers: false,
+            write_source_duplicate_reports: false,
             free_space_reserve: 0,
             fsync_each_file: false,
             ..Default::default()
@@ -2886,7 +3065,10 @@ mod tests {
         src2.write("Backup/Pics/p9.jpg", b"photo-9");
         src2.write("Other/report.pdf", b"report-v2");
 
-        let e = Engine::new(test_settings());
+        let e = Engine::new(Settings {
+            write_source_duplicate_reports: true,
+            ..test_settings()
+        });
         e.open_master(master_dir.path()).unwrap();
         e.add_source(src1.path(), Some("Drive1".into())).unwrap();
         e.add_source(src2.path(), Some("Drive2".into())).unwrap();
@@ -2898,6 +3080,55 @@ mod tests {
         assert_eq!(t.errors, 0, "errors: {:?}", snap.errors);
         assert_eq!(t.files_copied, 9, "7 from drive 1 + p9 + report-v2");
         assert_eq!(t.duplicates, 2);
+
+        // The duplicate report names the hash and where the kept copy came from. The two
+        // drives are scanned in parallel, so either one may be copied first and the other
+        // then holds the duplicates.
+        let session = e.sessions().into_iter().next().unwrap().dir;
+        let dups = crate::report::duplicates(&session).unwrap();
+        assert_eq!(dups.len(), 2);
+        let (dup_drive, kept_drive) = (dups[0].source.clone(), dups[0].first_source.clone());
+        for d in dups.iter() {
+            assert_eq!(d.source, dup_drive);
+            assert_eq!(d.hash.as_deref().map(str::len), Some(64));
+            assert_eq!(d.first_source, kept_drive);
+            assert!(d.first_path.as_deref().unwrap().ends_with(".jpg"));
+        }
+        let mut drives = vec![dup_drive.as_str(), kept_drive.as_deref().unwrap()];
+        drives.sort();
+        assert_eq!(drives, ["Drive1", "Drive2"]);
+        let page = crate::report::duplicate_page(&session, 0, 10, "p1.jpg").unwrap();
+        assert_eq!(page.total, 1);
+        let csv = master_dir.path().join("dups.csv");
+        assert_eq!(
+            crate::report::write_duplicates_csv(&session, &csv).unwrap(),
+            2
+        );
+
+        // Only the drive holding the duplicates got a report.
+        let reports_on = |t: &crate::testutil::TempDir| -> Vec<String> {
+            std::fs::read_dir(t.path())
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .filter(|n| n.starts_with("Gecko-Duplicates-"))
+                .collect()
+        };
+        let (dup_dir, other_dir) = if dup_drive == "Drive2" {
+            (&src2, &src1)
+        } else {
+            (&src1, &src2)
+        };
+        let reports = reports_on(dup_dir);
+        assert_eq!(reports.len(), 1);
+        let text = std::fs::read_to_string(dup_dir.path().join(&reports[0])).unwrap();
+        assert_eq!(text.lines().count(), 3, "header + 2 duplicates");
+        assert!(reports_on(other_dir).is_empty());
+        // Writing again for the same session never replaces the first report.
+        let again =
+            crate::report::write_source_duplicates(&session, &dups[0].source_id, dup_dir.path())
+                .unwrap();
+        assert!(again.unwrap().to_string_lossy().ends_with("-2.csv"));
 
         let root = e.master_root().unwrap();
         assert!(root.join("Gecko-Master-Info.json").is_file());
@@ -2918,6 +3149,115 @@ mod tests {
         let s2 = wait_until_idle(&e2, |_| {});
         assert_eq!(s2.run.totals.files_copied, 0);
         assert_eq!(s2.run.totals.already_consolidated, 7);
+    }
+
+    #[test]
+    fn split_decision_routes_each_type() {
+        use crate::plan::TypeRoute;
+        let src = crate::testutil::TempDir::new("split-src");
+        let master_dir = crate::testutil::TempDir::new("split-master");
+        src.write("Alaska/a.jpg", b"photo-a");
+        src.write("Alaska/b.jpg", b"photo-b");
+        src.write("Alaska/c.mp4", b"video-c");
+        src.write("Alaska/d.txt", b"t");
+        src.write("Taxes/2024.pdf", &[7u8; 500]);
+        let e = Engine::new(test_settings());
+        e.open_master(master_dir.path()).unwrap();
+        e.add_source(src.path(), Some("Drive".into())).unwrap();
+        wait_scans(&e);
+        let u = e
+            .snapshot()
+            .pending
+            .into_iter()
+            .find(|u| u.name == "Alaska")
+            .unwrap();
+        let route = |cat: &str, action: Action| TypeRoute {
+            cat: cat.into(),
+            action,
+        };
+        let decision = Decision {
+            action: Action::ByType {
+                routes: vec![
+                    route(
+                        "photos",
+                        Action::Category {
+                            id: "photos".into(),
+                            date_mode: DateMode::KeepFolders,
+                        },
+                    ),
+                    route(
+                        "videos",
+                        Action::Category {
+                            id: "videos".into(),
+                            date_mode: DateMode::Year,
+                        },
+                    ),
+                    route("documents", Action::Skip),
+                ],
+            },
+            encrypt: EncryptMode::Plain,
+        };
+        let all = Decision {
+            encrypt: EncryptMode::All,
+            ..decision.clone()
+        };
+        assert!(
+            e.decide(u.id, all, false).is_err(),
+            "can't encrypt a split as one zip"
+        );
+        e.decide(u.id, decision, false).unwrap();
+        e.accept_suggestions(&[]);
+        e.start(false).unwrap();
+        let s = wait_until_idle(&e, |_| {});
+        assert_eq!(s.run.totals.errors, 0, "{:?}", s.errors);
+        let root = e.master_root().unwrap();
+        assert!(root.join("Photos/Alaska/a.jpg").is_file());
+        assert!(root.join("Photos/Alaska/b.jpg").is_file());
+        let year = crate::util::civil_from_unix(now_unix()).0;
+        assert!(root.join(format!("Videos/{year}/c.mp4")).is_file());
+        assert!(
+            !root.join("Documents/Alaska").exists(),
+            "documents were skipped"
+        );
+        assert!(!root.join("Drive Archives").exists());
+    }
+
+    #[test]
+    fn files_by_type_and_bulk_exclude() {
+        let src = crate::testutil::TempDir::new("bytype-src");
+        src.write("Trip/a.jpg", b"a");
+        src.write("Trip/a.thm", b"t");
+        src.write("Trip/b.jpg", b"b");
+        src.write("Trip/c.mp4", b"c");
+        src.write("Taxes/2024.pdf", &[7u8; 500]);
+        let e = Engine::new(test_settings());
+        e.add_source(src.path(), Some("Drive".into())).unwrap();
+        wait_scans(&e);
+        let u = e
+            .snapshot()
+            .pending
+            .into_iter()
+            .find(|u| u.name == "Trip")
+            .unwrap();
+        let photos = e.unit_files(u.id, 0, 100, "", Some("photos")).unwrap();
+        assert_eq!(photos.total, 3);
+        assert_eq!(photos.extensions[0].ext, "jpg");
+        assert_eq!(photos.extensions[0].files, 2);
+        assert_eq!(
+            e.unit_files(u.id, 0, 100, "", Some("videos"))
+                .unwrap()
+                .total,
+            1
+        );
+        assert!(e.unit_files(u.id, 0, 100, "", Some("nope")).is_err());
+
+        assert_eq!(
+            e.set_matching_excluded(u.id, ".thm", Some("photos"), true)
+                .unwrap(),
+            1
+        );
+        assert_eq!(e.unit_files(u.id, 0, 100, "", None).unwrap().excluded, 1);
+        assert_eq!(e.set_matching_excluded(u.id, "", None, false).unwrap(), 1);
     }
 
     #[test]
