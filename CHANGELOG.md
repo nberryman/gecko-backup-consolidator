@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-31
+
+### Changed
+
+- New app icon and logo.
+
 ## [0.3.0] - 2026-12-31
 
 ### Added
@@ -70,7 +76,8 @@ All notable changes to this project are documented here. The format is based on
 - In-app guide and replayable tour, settings, opt-in GitHub update check and offline
   manifest comparison.
 
-[Unreleased]: https://github.com/nberryman/gecko-backup-consolidator/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/nberryman/gecko-backup-consolidator/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/nberryman/gecko-backup-consolidator/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/nberryman/gecko-backup-consolidator/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/nberryman/gecko-backup-consolidator/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/nberryman/gecko-backup-consolidator/releases/tag/v0.1.0
