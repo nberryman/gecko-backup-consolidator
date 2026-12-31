@@ -128,7 +128,7 @@ It never modifies or deletes anything on your sources and never overwrites anyth
 ├─ Music/  Audio/  Documents/  eBooks/  Design/  3D &amp; CAD/
 ├─ Projects/my-website/…                 ← software projects kept intact
 │  └─ node_modules.zip                   ← dependency folders zipped (optional)
-├─ Applications/  Archives &amp; Disk Images/  Email &amp; Contacts/  Fonts/  Data/  Code/
+├─ Applications/  Games/  Archives &amp; Disk Images/  Email &amp; Contacts/  Fonts/  Data/  Code/
 ├─ System Backups/                       ← Time Machine, Windows Image Backup… kept as-is
 ├─ Drive Archives/&lt;drive name&gt;/…        ← mixed folders with their original structure
 ├─ Other/

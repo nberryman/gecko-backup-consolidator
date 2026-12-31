@@ -156,10 +156,19 @@ impl Settings {
     /// Fixes up values that could break the engine (empty names, missing built-ins).
     pub fn normalize(&mut self) {
         let defaults = default_categories();
-        for d in &defaults {
-            if !self.categories.iter().any(|c| c.id == d.id) {
-                self.categories.push(d.clone());
+        // Built-ins added in newer versions are inserted after the built-in that precedes
+        // them in the default order, so extension priority matches a fresh install.
+        for (i, d) in defaults.iter().enumerate() {
+            if self.categories.iter().any(|c| c.id == d.id) {
+                continue;
             }
+            let at = defaults[..i]
+                .iter()
+                .rev()
+                .find_map(|prev| self.categories.iter().position(|c| c.id == prev.id))
+                .map(|p| p + 1)
+                .unwrap_or(0);
+            self.categories.insert(at, d.clone());
         }
         for c in &mut self.categories {
             let clean = crate::util::sanitize_rel(c.folder.trim());
@@ -273,5 +282,14 @@ mod tests {
         };
         s.normalize();
         assert!(s.categories.iter().any(|c| c.id == "photos"));
+    }
+
+    #[test]
+    fn normalize_inserts_new_builtins_in_order() {
+        let mut s = Settings::default();
+        s.categories.retain(|c| c.id != "games");
+        s.normalize();
+        let pos = |id: &str| s.categories.iter().position(|c| c.id == id).unwrap();
+        assert_eq!(pos("games"), pos("applications") + 1);
     }
 }

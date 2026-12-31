@@ -50,6 +50,7 @@ pub mod ids {
     pub const PHOTOS: &str = "photos";
     pub const VIDEOS: &str = "videos";
     pub const CODE: &str = "code";
+    pub const GAMES: &str = "games";
     pub const PROJECTS: &str = "projects";
     pub const SYSTEM_BACKUPS: &str = "system_backups";
     pub const DRIVE_ARCHIVES: &str = "drive_archives";
@@ -144,6 +145,16 @@ pub fn default_categories() -> Vec<CategoryDef> {
             "Applications",
             "exe msi msix msixbundle appx appxbundle dmg pkg mpkg deb rpm appimage flatpak snap \
              apk aab xapk ipa jar",
+            KeepFolders,
+        ),
+        cat(
+            ids::GAMES,
+            "Games",
+            // ROMs, disc images specific to consoles, and emulator saves. Generic formats
+            // shared with other categories (iso, bin, 3ds, md, sav) are deliberately left out.
+            "nes fds sfc smc gb gbc gba nds dsi cia cci xci nsp nro n64 z64 v64 ndd gcm gcz rvz \
+             wbfs wad wux wua gen sms gg 32x pce sgx a26 a52 a78 lnx ws wsc ngp ngc col int \
+             chd pbp cso ecm srm dsv mcr mcd gci state sl2 rpgsave",
             KeepFolders,
         ),
         cat(
@@ -341,6 +352,35 @@ pub fn package_hint(dir_name: &str) -> Option<PackageHint> {
     }
 }
 
+/// Installed game libraries (launchers' install folders) and save-game folders. These are
+/// kept intact; installed games can usually be re-downloaded, so the UI mentions skipping.
+pub fn is_game_library_dir(dir_name: &str) -> bool {
+    matches!(
+        dir_name.to_ascii_lowercase().as_str(),
+        "steamapps"
+            | "steamlibrary"
+            | "gog games"
+            | "gog galaxy"
+            | "epic games"
+            | "origin games"
+            | "ea games"
+            | "ubisoft game launcher"
+            | "battle.net"
+            | "riot games"
+            | "xboxgames"
+            | "my games"
+            | "saved games"
+            | "roms"
+            | "openemu"
+            | "retroarch"
+            | "dolphin emulator"
+            | "pcsx2"
+            | "rpcs3"
+            | "yuzu"
+            | "ryujinx"
+    )
+}
+
 /// System backup sets that must be preserved byte-for-byte as a unit.
 pub fn is_system_backup_dir(dir_name: &str, parent_name: &str) -> bool {
     let n = dir_name.to_ascii_lowercase();
@@ -419,6 +459,11 @@ mod tests {
         assert_eq!(c.id_of(c.classify("backup.tar.gz")), "archives");
         assert_eq!(c.id_of(c.classify("main.rs")), "code");
         assert_eq!(c.id_of(c.classify("mystery.qqq")), "other");
+        assert_eq!(c.id_of(c.classify("Zelda.sfc")), "games");
+        assert_eq!(c.id_of(c.classify("pokemon.gba")), "games");
+        assert_eq!(c.id_of(c.classify("notes.md")), "documents");
+        assert!(is_game_library_dir("SteamLibrary"));
+        assert!(!is_game_library_dir("Photos"));
         assert_eq!(c.id_of(c.classify("noext")), "other");
     }
 

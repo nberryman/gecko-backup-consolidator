@@ -2,7 +2,7 @@
 //! together), suggesting a destination for each, and resolving final master paths.
 
 use crate::categories::{
-    ids, is_system_backup_dir, package_hint, Classifier, DateMode, PackageHint,
+    ids, is_game_library_dir, is_system_backup_dir, package_hint, Classifier, DateMode, PackageHint,
 };
 use crate::scan::{ScannedFile, SourceScan};
 use crate::sensitive::sensitive_dir_reason;
@@ -27,6 +27,8 @@ pub enum UnitKind {
     ManySmallFiles,
     /// Time Machine, Windows Image Backup, iPhone backups, ...
     SystemBackup,
+    /// Installed game library or emulator/save folder; kept intact.
+    GameLibrary,
     /// Folder of keys / credentials / wallets.
     Sensitive,
     /// Mixed content kept with its original structure.
@@ -291,6 +293,10 @@ impl Builder<'_> {
                 self.push(dir, UnitKind::Sensitive, None, None);
                 return;
             }
+            if is_game_library_dir(name) {
+                self.push(dir, UnitKind::GameLibrary, None, None);
+                return;
+            }
             if is_system_backup_dir(name, parent_name) {
                 self.push(dir, UnitKind::SystemBackup, None, None);
                 return;
@@ -479,6 +485,10 @@ fn suggest(u: &Unit, cls: &Classifier, s: &Settings) -> (Decision, String) {
                     .unwrap_or("sensitive data")
                     .to_lowercase()
             ),
+        ),
+        UnitKind::GameLibrary => (
+            d(category_action(cls, ids::GAMES), EncryptMode::Plain),
+            "Game library or save folder — kept intact. Installed games can usually be re-downloaded, so skipping is an option.".into(),
         ),
         UnitKind::SystemBackup => (
             d(

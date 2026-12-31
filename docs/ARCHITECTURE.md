@@ -47,18 +47,20 @@ After a scan, `plan::build_units` walks the folder tree from the top:
    **Sensitive** unit (suggested: keep structure and encrypt).
 2. A system backup (`Backups.backupdb`, `WindowsImageBackup`, `MobileSync/Backup`, …)
    becomes a **SystemBackup** unit and is kept byte-for-byte.
-3. A dependency folder (`node_modules` anywhere; `target`, `vendor`, `.venv`, … inside a
+3. A game library or save folder (`steamapps`, `SteamLibrary`, `GOG Games`, `Epic Games`,
+   `Saved Games`, emulator folders, …) becomes a **GameLibrary** unit, sent intact to *Games*.
+4. A dependency folder (`node_modules` anywhere; `target`, `vendor`, `.venv`, … inside a
    project) becomes a **Package** unit (suggested: zip).
-4. A folder with project markers (`package.json`, `Cargo.toml`, `.git`, `*.sln`, …) becomes
+5. A folder with project markers (`package.json`, `Cargo.toml`, `.git`, `*.sln`, …) becomes
    a **Project** unit and stays intact. Dependency folders inside it are split off as child
    units, and their zips are placed next to where the folder would be.
-5. A folder where one category makes up at least 90% of the bytes (and most of the files)
+6. A folder where one category makes up at least 90% of the bytes (and most of the files)
    becomes a **Homogeneous** unit, sent to that category.
-6. A folder with at least 5,000 files averaging under 256 KB becomes **ManySmallFiles**
+7. A folder with at least 5,000 files averaging under 256 KB becomes **ManySmallFiles**
    (suggested: zip).
-7. Below the maximum split depth, a mixed folder becomes **Mixed** (kept as-is under
+8. Below the maximum split depth, a mixed folder becomes **Mixed** (kept as-is under
    *Drive Archives*).
-8. Otherwise, the folder's own files are grouped by category into **Loose** units, and the
+9. Otherwise, the folder's own files are grouped by category into **Loose** units, and the
    walk continues into each subfolder.
 
 All thresholds can be changed in Settings. Because scanned files are sorted by path, each

@@ -25,6 +25,7 @@ const KIND = {
   package: { label: 'Dependencies', icon: 'PKG' },
   many_small_files: { label: 'Many small files', icon: 'ZIP' },
   system_backup: { label: 'System backup', icon: 'SYS' },
+  game_library: { label: 'Game library', icon: 'GAM' },
   sensitive: { label: 'Sensitive', icon: 'KEY' },
   mixed: { label: 'Mixed', icon: 'MIX' },
 };

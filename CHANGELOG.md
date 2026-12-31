@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- Games category (ROMs, console images, emulator saves) and detection of game libraries
+  (Steam, GOG, Epic, Battle.net, emulator and save-game folders), kept intact.
+
 ## [0.1.0] - 2026-12-31
 
 ### Added
@@ -18,7 +23,7 @@ All notable changes to this project are documented here. The format is based on
   mixed folders.
 - Non-blocking decision queue with suggestions, "apply to similar", "accept all" and
   per-file exclusion.
-- 18 renameable destination categories, custom categories and custom folders; date-based
+- Renameable destination categories, custom categories and custom folders; date-based
   organization (year / year-month, EXIF capture dates for photos).
 - Content deduplication with BLAKE3, provenance catalog, and instant skipping of files
   already consolidated in earlier runs.
