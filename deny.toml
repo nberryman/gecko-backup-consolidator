@@ -1,0 +1,42 @@
+# cargo-deny configuration: license compliance, security advisories, and supply-chain checks.
+# Run locally with `cargo deny check` (install: `cargo install cargo-deny --locked`).
+
+[graph]
+all-features = false
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+# Permissive licenses compatible with distributing an MIT-licensed application.
+# MPL-2.0 is file-level copyleft (used by Tauri's HTML/CSS parsing crates) and is fine
+# for binary distribution as long as those files' sources remain available upstream.
+allow = [
+  "MIT",
+  "MIT-0",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "0BSD",
+  "CC0-1.0",
+  "Unlicense",
+  "Unicode-3.0",
+  "BSL-1.0",
+  "MPL-2.0",
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

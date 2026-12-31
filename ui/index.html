@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gecko Backup Consolidator</title>
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="css/app.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="icon.png" alt="" class="brand-icon">
+      <div>
+        <div class="brand-name">Gecko Backup Consolidator</div>
+        <div class="brand-sub" id="run-status-line">Ready</div>
+      </div>
+    </div>
+    <div class="run-controls" id="run-controls"></div>
+    <nav class="top-actions">
+      <button class="btn ghost theme-toggle" id="btn-theme" title="Theme: follow system" aria-label="Toggle light or dark theme">◐</button>
+      <button class="btn ghost" id="btn-guide" title="How to use Gecko (F1)">Guide</button>
+      <button class="btn ghost" id="btn-history" title="Past sessions and reports">History</button>
+      <button class="btn ghost" id="btn-settings" title="Settings">Settings</button>
+      <button class="btn ghost" id="btn-about" title="About and updates">About</button>
+    </nav>
+  </header>
+
+  <div id="banner-area"></div>
+
+  <main class="layout">
+    <!-- Left: master, sources, drives -->
+    <section class="col col-left" aria-label="Drives">
+      <div class="panel" id="panel-master">
+        <div class="panel-head">
+          <h2>Master</h2>
+          <span class="hint">Destination for everything</span>
+        </div>
+        <div id="master-body"></div>
+      </div>
+
+      <div class="panel" id="panel-sources">
+        <div class="panel-head">
+          <h2>Sources</h2>
+          <button class="btn small" id="btn-add-source">Add folder…</button>
+        </div>
+        <div id="sources-body"></div>
+      </div>
+
+      <div class="panel" id="panel-drives">
+        <div class="panel-head">
+          <h2>Detected drives</h2>
+          <button class="btn small ghost" id="btn-refresh-drives" title="Refresh">Refresh</button>
+        </div>
+        <div id="drives-body"></div>
+      </div>
+    </section>
+
+    <!-- Center: decisions -->
+    <section class="col col-center" aria-label="Decisions">
+      <div class="panel grow" id="panel-decisions">
+        <div class="panel-head">
+          <h2>Decisions <span class="count" id="pending-count"></span></h2>
+          <div class="row gap">
+            <button class="btn small" id="btn-accept-all" title="Accept every suggestion at once">Accept all suggestions</button>
+          </div>
+        </div>
+        <div id="decision-body"></div>
+        <div class="upcoming">
+          <h3>Up next</h3>
+          <div id="upcoming-body"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right: space, progress, queue -->
+    <section class="col col-right" aria-label="Progress">
+      <div class="panel" id="panel-space">
+        <div class="panel-head"><h2>Space check</h2></div>
+        <div id="space-body"></div>
+      </div>
+      <div class="panel" id="panel-progress">
+        <div class="panel-head"><h2>Progress</h2></div>
+        <div id="progress-body"></div>
+      </div>
+      <div class="panel grow" id="panel-queue">
+        <div class="panel-head">
+          <h2>Queue <span class="count" id="queue-count"></span></h2>
+          <button class="btn small ghost" id="btn-clear-finished" title="Hide finished items (history is kept)">Clear finished</button>
+        </div>
+        <div id="queue-body"></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <div id="modal-root"></div>
+</body>
+</html>

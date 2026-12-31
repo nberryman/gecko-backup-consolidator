@@ -1,0 +1,41 @@
+# Build output
+/target/
+/src-tauri/target/
+/src-tauri/gen/
+/dist/
+
+# Editors / OS
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+*~
+
+# Local tooling
+.playwright-mcp/
+node_modules/
+__pycache__/
+*.log
+
+# Secrets — never commit these. CI signing material lives in GitHub Actions secrets.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.cer
+*.crt
+*.mobileprovision
+*.keystore
+*.jks
+*.p8
+*.der
+id_rsa*
+id_ed25519*
+*.tauri-key
+tauri-signing*.key

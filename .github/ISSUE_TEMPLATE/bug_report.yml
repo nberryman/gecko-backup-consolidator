@@ -1,0 +1,41 @@
+name: Bug report
+description: Something did not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please do **not** include personal file names, paths you consider private, or passphrases.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Gecko version
+      description: Shown in About.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Windows, macOS, Linux]
+    validations:
+      required: true
+  - type: input
+    id: fs
+    attributes:
+      label: File systems involved
+      placeholder: "master: exFAT, sources: NTFS + FAT32"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Errors or report excerpt
+      description: Error messages from the Errors list or an exported CSV report (redact as needed).
+      render: text
