@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- Progress could show more done than the total (e.g. "439 GB of 144 GB") after using
+  "Clear finished" during a run, and items finished in an earlier run were counted in the
+  next run's total. Totals now cover exactly the current run.
+
 ## [0.3.1] - 2026-12-31
 
 ### Changed

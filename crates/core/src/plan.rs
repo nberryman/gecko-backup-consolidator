@@ -151,6 +151,9 @@ pub struct Unit {
     #[serde(skip)]
     pub excluded_files: HashSet<String>,
     pub excluded_count: u64,
+    /// The run (`RunState::seq`) that processed this unit; 0 if none yet.
+    #[serde(skip)]
+    pub run_seq: u64,
     // Progress
     pub files_done: u64,
     pub bytes_done: u64,
@@ -280,6 +283,7 @@ impl Builder<'_> {
             parent,
             excluded_files: HashSet::new(),
             excluded_count: 0,
+            run_seq: 0,
             files_done: 0,
             bytes_done: 0,
             duplicates: 0,

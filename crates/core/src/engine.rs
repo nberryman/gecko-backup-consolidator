@@ -102,7 +102,6 @@ struct RunState {
     status: RunStatus,
     dry_run: bool,
     started: Option<Instant>,
-    started_unix: i64,
     totals: RunTotals,
     threads: usize,
     speed: f64,
@@ -111,6 +110,11 @@ struct RunState {
     session_dir: Option<PathBuf>,
     /// source id -> (files copied, bytes copied, duplicates skipped)
     per_source: HashMap<String, (u64, u64, u64)>,
+    /// Numbers each run, so finished units can be attributed to the current one.
+    seq: u64,
+    /// Units of this run removed with "Clear finished": (units, files, bytes). They still
+    /// count toward the run's progress totals.
+    cleared: (u64, u64, u64),
 }
 
 impl Default for RunState {
@@ -119,7 +123,6 @@ impl Default for RunState {
             status: RunStatus::Idle,
             dry_run: false,
             started: None,
-            started_unix: 0,
             totals: RunTotals::default(),
             threads: 1,
             speed: 0.0,
@@ -127,6 +130,8 @@ impl Default for RunState {
             stop_requested: false,
             session_dir: None,
             per_source: HashMap::new(),
+            seq: 0,
+            cleared: (0, 0, 0),
         }
     }
 }
@@ -1360,11 +1365,12 @@ impl Engine {
         self.inner.cancel.store(false, Ordering::Relaxed);
         self.inner.pause.store(false, Ordering::Relaxed);
         self.inner.processed_bytes.store(0, Ordering::Relaxed);
+        let seq = st.run.seq + 1;
         st.run = RunState {
+            seq,
             status: RunStatus::Running,
             dry_run,
             started: Some(Instant::now()),
-            started_unix: now_unix(),
             threads: self.thread_count(&st, &settings),
             session_dir: Some(session_dir),
             ..Default::default()
@@ -1505,6 +1511,7 @@ impl Engine {
         })?;
         let unit = st.units[pick].clone();
         st.units[pick].status = UnitStatus::Copying;
+        st.units[pick].run_seq = st.run.seq;
         let source = st.sources.iter().find(|s| s.id == unit.key.source_id)?;
         let parent_decision = unit
             .parent
@@ -2679,8 +2686,18 @@ impl Engine {
     /// Clears finished units from the lists (keeps history on disk).
     pub fn clear_finished(&self) {
         let mut st = self.state();
-        st.units
-            .retain(|u| !matches!(u.status, UnitStatus::Done | UnitStatus::Skipped));
+        let seq = st.run.seq;
+        let mut cleared = st.run.cleared;
+        st.units.retain(|u| {
+            let finished = matches!(u.status, UnitStatus::Done | UnitStatus::Skipped);
+            if finished && seq > 0 && u.run_seq == seq {
+                cleared.0 += 1;
+                cleared.1 += u.file_count;
+                cleared.2 += u.bytes;
+            }
+            !finished
+        });
+        st.run.cleared = cleared;
         drop(st);
         self.bump();
     }
@@ -2869,11 +2886,11 @@ impl Engine {
             })
             .collect();
         let bytes_done = processed + live;
-        let mut units_total = 0u64;
-        let mut units_done = 0u64;
-        let mut bytes_total = 0u64;
-        let mut files_total = 0u64;
-        let since = st.run.started_unix;
+        // Totals cover the current run only: what is still queued, what this run already
+        // finished, and what this run finished but the user cleared from the list.
+        let (mut units_done, mut files_total, mut bytes_total) = st.run.cleared;
+        let mut units_total = units_done;
+        let seq = st.run.seq;
         for u in &st.units {
             if u.decision.is_none() {
                 continue;
@@ -2884,7 +2901,9 @@ impl Engine {
                     bytes_total += u.bytes;
                     files_total += u.file_count;
                 }
-                UnitStatus::Done | UnitStatus::Skipped | UnitStatus::Failed if since > 0 => {
+                UnitStatus::Done | UnitStatus::Skipped | UnitStatus::Failed
+                    if seq > 0 && u.run_seq == seq =>
+                {
                     units_total += 1;
                     units_done += 1;
                     bytes_total += u.bytes;
@@ -3258,6 +3277,51 @@ mod tests {
         );
         assert_eq!(e.unit_files(u.id, 0, 100, "", None).unwrap().excluded, 1);
         assert_eq!(e.set_matching_excluded(u.id, "", None, false).unwrap(), 1);
+    }
+
+    #[test]
+    fn progress_totals_survive_clear_finished_and_reruns() {
+        let src = crate::testutil::TempDir::new("prog-src");
+        let master_dir = crate::testutil::TempDir::new("prog-master");
+        src.write("A/a.jpg", &[1u8; 3000]);
+        src.write("B/b.pdf", &[2u8; 5000]);
+        let e = Engine::new(test_settings());
+        e.open_master(master_dir.path()).unwrap();
+        e.add_source(src.path(), Some("Drive".into())).unwrap();
+        wait_scans(&e);
+        let pending = e.snapshot().pending;
+        let a = pending.iter().find(|u| u.name == "A").unwrap().id;
+        let b = pending.iter().find(|u| u.name == "B").unwrap().id;
+
+        // With B still undecided, the run waits for decisions once A is done.
+        e.accept_suggestions(&[a]);
+        e.start(false).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let s = loop {
+            let s = e.snapshot();
+            if s.run.status == RunStatus::Waiting && s.run.units_done == 1 {
+                break s;
+            }
+            assert!(Instant::now() < deadline, "run never reached Waiting");
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert_eq!((s.run.bytes_done, s.run.bytes_total), (3000, 3000));
+        assert_eq!((s.run.units_done, s.run.units_total), (1, 1));
+
+        // Clearing finished items mid-run keeps them in the run's totals.
+        e.clear_finished();
+        let s = e.snapshot();
+        assert_eq!((s.run.bytes_done, s.run.bytes_total), (3000, 3000));
+        assert_eq!((s.run.units_done, s.run.units_total), (1, 1));
+        e.finish();
+        wait_until_idle(&e, |_| {});
+
+        // A later run counts only its own items.
+        e.accept_suggestions(&[b]);
+        e.start(false).unwrap();
+        let s = wait_until_idle(&e, |_| {});
+        assert_eq!((s.run.bytes_done, s.run.bytes_total), (5000, 5000));
+        assert_eq!((s.run.units_done, s.run.units_total), (1, 1));
     }
 
     #[test]
