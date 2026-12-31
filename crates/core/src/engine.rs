@@ -204,6 +204,7 @@ pub struct MasterView {
     pub free_bytes: u64,
     pub file_system: String,
     pub drive_name: String,
+    pub connection: Option<crate::connection::Connection>,
     pub encryption_enabled: bool,
     pub unlocked: bool,
     pub catalog: CatalogStats,
@@ -220,6 +221,7 @@ pub struct SourceView {
     pub free_bytes: u64,
     pub used_bytes: u64,
     pub file_system: String,
+    pub connection: Option<crate::connection::Connection>,
     pub status: SourceStatus,
     pub progress: ScanProgress,
     pub files: u64,
@@ -363,8 +365,15 @@ struct RunCtx {
 }
 
 enum FileOutcome {
-    Copied { dest: String, encrypted: bool },
-    Duplicate { of: String },
+    Copied {
+        dest: String,
+        encrypted: bool,
+    },
+    /// `h`: content hash (hex) to show in reports, when it may be shown.
+    Duplicate {
+        of: String,
+        h: Option<String>,
+    },
     Already,
     Skipped(String),
     Failed(String),
@@ -1707,8 +1716,33 @@ impl Engine {
                 "completed"
             });
             self.update_master_info();
+            self.write_source_duplicate_reports();
         }
         self.bump();
+    }
+
+    /// Leaves a CSV of each drive's duplicates on that drive (opt-out in Settings).
+    fn write_source_duplicate_reports(&self) {
+        if !self.settings().write_source_duplicate_reports {
+            return;
+        }
+        let (session_dir, sources) = {
+            let st = self.state();
+            let Some(dir) = st.run.session_dir.clone() else {
+                return;
+            };
+            let srcs: Vec<(String, PathBuf)> = st
+                .sources
+                .iter()
+                .filter(|s| s.status == SourceStatus::Ready)
+                .map(|s| (s.id.clone(), s.root.clone()))
+                .collect();
+            (dir, srcs)
+        };
+        for (id, root) in sources {
+            // Read-only media or a full drive: skipped by design; the report stays in History.
+            let _ = crate::report::write_source_duplicates(&session_dir, &id, &root);
+        }
     }
 
     fn update_source_markers(&self, status: &str) {
@@ -1917,11 +1951,12 @@ impl Engine {
                 enc: *encrypted,
                 ts,
             },
-            FileOutcome::Duplicate { of } => JournalEvent::Duplicate {
+            FileOutcome::Duplicate { of, h } => JournalEvent::Duplicate {
                 src: job.source_id.clone(),
                 o: f.rel.clone(),
                 s: f.size,
                 of: of.clone(),
+                h: h.clone(),
                 ts,
             },
             FileOutcome::Already => JournalEvent::AlreadyConsolidated {
@@ -2101,13 +2136,17 @@ impl Engine {
             }
         }
         if let Some(h) = pre_hash {
-            if let Some(found) = self.find_duplicate(&h, ctx) {
+            if let Some((found, keyed)) = self.find_duplicate(&h, ctx) {
                 self.add_origin(&h, job, f, ctx);
-                return FileOutcome::Duplicate { of: found };
+                return FileOutcome::Duplicate {
+                    of: found,
+                    h: (!keyed && !encrypt).then(|| hash_hex(&h)),
+                };
             }
             if ctx.dry_run && !lock(&ctx.dry_seen).insert(h) {
                 return FileOutcome::Duplicate {
                     of: "(earlier in this run)".into(),
+                    h: (!encrypt).then(|| hash_hex(&h)),
                 };
             }
         }
@@ -2202,15 +2241,17 @@ impl Engine {
         self.commit(job, ctx, f, &tmp, &dest, hash, encrypt)
     }
 
-    fn find_duplicate(&self, h: &Hash, ctx: &RunCtx) -> Option<String> {
+    /// Where identical content is stored, and whether it matched an encrypted (keyed)
+    /// entry.
+    fn find_duplicate(&self, h: &Hash, ctx: &RunCtx) -> Option<(String, bool)> {
         let cat = lock(&self.inner.catalog);
         let c = cat.as_ref()?;
         if let Some(s) = c.lookup(h) {
-            return Some(s.path.clone());
+            return Some((s.path.clone(), false));
         }
         if let Some(k) = &ctx.key {
             if let Some(s) = c.lookup(&k.keyed(h)) {
-                return Some(s.path.clone());
+                return Some((s.path.clone(), true));
             }
         }
         None
@@ -2253,7 +2294,11 @@ impl Engine {
             return FileOutcome::Failed("Catalog not open.".into());
         };
         // Another worker stored identical content meanwhile: discard our temp copy.
-        if let Some(s) = cat.lookup(&key_hash).or_else(|| cat.lookup(&hash)) {
+        let found = cat
+            .lookup(&key_hash)
+            .map(|s| (s, encrypted))
+            .or_else(|| cat.lookup(&hash).map(|s| (s, false)));
+        if let Some((s, keyed)) = found {
             let of = s.path.clone();
             let _ = std::fs::remove_file(tmp);
             let _ = cat.append(Record::Origin {
@@ -2264,7 +2309,10 @@ impl Engine {
                 m: f.mtime,
                 ts: now_unix(),
             });
-            return FileOutcome::Duplicate { of };
+            return FileOutcome::Duplicate {
+                of,
+                h: (!keyed).then(|| hash_hex(&hash)),
+            };
         }
         let root = &ctx.paths.root;
         let mut attempt = 0;
@@ -2379,6 +2427,7 @@ impl Engine {
                     o: unit.key.dir.clone(),
                     s: total,
                     of: of.clone(),
+                    h: None,
                     ts,
                 },
                 (Ok(p), None) => JournalEvent::Zipped {
@@ -2670,6 +2719,7 @@ impl Engine {
             free_bytes: m.space.free_bytes,
             file_system: m.space.file_system.clone(),
             drive_name: m.space.drive_name.clone(),
+            connection: m.space.connection.clone(),
             encryption_enabled: m.paths.crypto().is_file(),
             unlocked: st.key.is_some(),
             catalog: lock(&self.inner.catalog)
@@ -2697,6 +2747,7 @@ impl Engine {
                     free_bytes: s.space.free_bytes,
                     used_bytes: s.space.total_bytes.saturating_sub(s.space.free_bytes),
                     file_system: s.space.file_system.clone(),
+                    connection: s.space.connection.clone(),
                     status: s.status,
                     progress: s.progress.clone(),
                     files: s
@@ -2990,6 +3041,7 @@ mod tests {
         Settings {
             allow_system_drive_as_master: true,
             write_source_markers: false,
+            write_source_duplicate_reports: false,
             free_space_reserve: 0,
             fsync_each_file: false,
             ..Default::default()
@@ -3012,7 +3064,10 @@ mod tests {
         src2.write("Backup/Pics/p9.jpg", b"photo-9");
         src2.write("Other/report.pdf", b"report-v2");
 
-        let e = Engine::new(test_settings());
+        let e = Engine::new(Settings {
+            write_source_duplicate_reports: true,
+            ..test_settings()
+        });
         e.open_master(master_dir.path()).unwrap();
         e.add_source(src1.path(), Some("Drive1".into())).unwrap();
         e.add_source(src2.path(), Some("Drive2".into())).unwrap();
@@ -3024,6 +3079,44 @@ mod tests {
         assert_eq!(t.errors, 0, "errors: {:?}", snap.errors);
         assert_eq!(t.files_copied, 9, "7 from drive 1 + p9 + report-v2");
         assert_eq!(t.duplicates, 2);
+
+        // The duplicate report names the hash and where the kept copy came from.
+        let session = e.sessions().into_iter().next().unwrap().dir;
+        let dups = crate::report::duplicates(&session).unwrap();
+        assert_eq!(dups.len(), 2);
+        for d in dups.iter() {
+            assert_eq!(d.source, "Drive2");
+            assert_eq!(d.hash.as_deref().map(str::len), Some(64));
+            assert_eq!(d.first_source.as_deref(), Some("Drive1"));
+            assert!(d.first_path.as_deref().unwrap().starts_with("Pics/p"));
+        }
+        let page = crate::report::duplicate_page(&session, 0, 10, "p1.jpg").unwrap();
+        assert_eq!(page.total, 1);
+        let csv = master_dir.path().join("dups.csv");
+        assert_eq!(
+            crate::report::write_duplicates_csv(&session, &csv).unwrap(),
+            2
+        );
+
+        // Drive 2 got its own report; drive 1 had no duplicates, so it got none.
+        let reports_on = |t: &crate::testutil::TempDir| -> Vec<String> {
+            std::fs::read_dir(t.path())
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .filter(|n| n.starts_with("Gecko-Duplicates-"))
+                .collect()
+        };
+        let reports = reports_on(&src2);
+        assert_eq!(reports.len(), 1);
+        let text = std::fs::read_to_string(src2.path().join(&reports[0])).unwrap();
+        assert_eq!(text.lines().count(), 3, "header + 2 duplicates");
+        assert!(reports_on(&src1).is_empty());
+        // Writing again for the same session never replaces the first report.
+        let src2_id = dups[0].source_id.clone();
+        let again =
+            crate::report::write_source_duplicates(&session, &src2_id, src2.path()).unwrap();
+        assert!(again.unwrap().to_string_lossy().ends_with("-2.csv"));
 
         let root = e.master_root().unwrap();
         assert!(root.join("Gecko-Master-Info.json").is_file());

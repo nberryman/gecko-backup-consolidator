@@ -16,8 +16,8 @@
 
   const drives = [
     { name: 'Macintosh HD', mount_point: '/', file_system: 'apfs', total_bytes: 994 * GB, free_bytes: 412 * GB, removable: false, read_only: false, kind: 'ssd', is_system: true, display_name: 'Macintosh HD', master: null, source: null },
-    { name: 'Backup Master 4TB', mount_point: '/Volumes/Master 4TB', file_system: 'exfat', total_bytes: 3726 * GB, free_bytes: 3100 * GB, removable: true, read_only: false, kind: 'hdd', is_system: false, display_name: 'Master 4TB', master: { created: now - 86400 * 30 }, source: null },
-    { name: 'OLD-BACKUP-2014', mount_point: '/Volumes/OLD-BACKUP-2014', file_system: 'ntfs', total_bytes: 931 * GB, free_bytes: 88 * GB, removable: true, read_only: false, kind: 'hdd', is_system: false, display_name: 'OLD-BACKUP-2014', master: null, source: { last_used: now - 86400 * 400 } },
+    { name: 'Backup Master 4TB', mount_point: '/Volumes/Master 4TB', file_system: 'exfat', total_bytes: 3726 * GB, free_bytes: 3100 * GB, removable: true, read_only: false, kind: 'hdd', is_system: false, display_name: 'Master 4TB', connection: { bus: 'USB', internal: false, link_bps: 5e9, max_bps: 10e9, slow: false, note: 'Connected at 5 Gb/s; the drive supports 10 Gb/s with a faster port or cable.' }, master: { created: now - 86400 * 30 }, source: null },
+    { name: 'OLD-BACKUP-2014', mount_point: '/Volumes/OLD-BACKUP-2014', file_system: 'ntfs', total_bytes: 931 * GB, free_bytes: 88 * GB, removable: true, read_only: false, kind: 'hdd', is_system: false, display_name: 'OLD-BACKUP-2014', connection: { bus: 'USB', internal: false, link_bps: 480e6, max_bps: 5e9, solid_state: false, slow: true, note: 'Connected at USB 2.0 speed (480 Mb/s), so copies top out around 40 MB/s. The drive supports 5 Gb/s: try a different cable or port.' }, master: null, source: { last_used: now - 86400 * 400 } },
     { name: 'SD CARD', mount_point: '/Volumes/SD CARD', file_system: 'vfat', total_bytes: 59 * GB, free_bytes: 12 * GB, removable: true, read_only: false, kind: 'unknown', is_system: false, display_name: 'SD CARD', master: null, source: null },
   ];
 
@@ -119,6 +119,9 @@
     set_passphrase: ({ passphrase }) => { if (passphrase.length < 10) throw 'Passphrase too weak: use at least 10 characters'; master = { ...master, unlocked: true }; bump(); },
     lock_encryption: () => { master = { ...master, unlocked: false }; bump(); },
     sessions: () => [{ dir: 'x', session_id: 'abcdef1234', started: now - 3600, updated: now, status: 'running', dry_run: false, sources: ['OLD-BACKUP-2014', 'SD CARD'] }, { dir: 'y', session_id: '99887766', started: now - 86400 * 30, updated: now - 86400 * 30, status: 'completed', dry_run: false, sources: ['Laptop 2011'] }],
+    session_duplicates: () => ({ total: 2, total_bytes: 8.2 * MB, rows: [
+      { source: 'SD CARD', path: 'DCIM/100CANON/IMG_0001.JPG', size: 4.1 * MB, hash: '9f2c4be1a7d03e55c1f0aa21b6e98d4c7b1e0f2a3c4d5e6f708192a3b4c5d6e7', kept_at: 'Photos/Vacation 2013/IMG_0001.jpg', first_source: 'OLD-BACKUP-2014', first_path: 'Users/Mom/Pictures/Vacation 2013/IMG_0001.jpg', ts: now - 600 },
+      { source: 'SD CARD', path: 'DCIM/100CANON/IMG_0002.JPG', size: 4.1 * MB, hash: null, kept_at: 'Photos/Vacation 2013/IMG_0002.jpg', first_source: null, first_path: null, ts: now - 590 }] }),
     report_summary: () => ({ session_id: 'abcdef1234', sources: [{ label: 'OLD-BACKUP-2014', copied: 3101, copied_bytes: 19 * GB, duplicates: 241, already: 0, zipped: 0, skipped: 12, errors: 2 }] }),
   };
 

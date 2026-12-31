@@ -49,7 +49,7 @@ memory cards and folders, one after another. Gecko:
 
 | | |
 |---|---|
-| **Sources are read-only** | Gecko only reads from source drives. The one exception, which you can turn off, is a small `Gecko-Source-Info.json` added at the source root so the drive is recognised later. Gecko never modifies or deletes existing files. |
+| **Sources are read-only** | Gecko only reads from source drives. The two exceptions, both of which you can turn off, are a small `Gecko-Source-Info.json` added at the source root so the drive is recognised later, and after a run a `Gecko-Duplicates-<run>.csv` listing that drive's files that were already on the master. Gecko never modifies or deletes existing files. |
 | **Nothing is overwritten** | New files are written to `.gecko/tmp`, verified, then moved into place with a no-clobber link or rename. A name clash becomes `name (2).ext`. |
 | **Nothing is deleted** | Gecko has no code path that deletes user files on either side. The only files it ever removes are its own temporary copies. |
 | **Verified copies** | Every file is hashed while copying and, by default, read back and hashed again. |

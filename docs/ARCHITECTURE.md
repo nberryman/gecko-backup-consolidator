@@ -116,7 +116,9 @@ atomically (temp file, fsync, rename).
 
 - `journal.jsonl`: one event per file (`copied`, `duplicate`, `already_consolidated`,
   `zipped`, `skipped`, `error`) plus `session_start`, `source_added` and `session_end`.
-  Reports are generated from this file.
+  Reports are generated from this file. `duplicate` events carry the content hash (`h`)
+  except for encrypted content; the duplicate report looks up where each kept copy
+  originally came from in the catalog.
 - `state.json`: sources, decisions and exclusions, plus status (`running` / `completed` /
   `cancelled`). A `running` session found when a master is opened is offered for resume.
   Files already handled are recognised through the catalog, so nothing is copied twice.

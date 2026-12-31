@@ -113,6 +113,21 @@ fn cmd_drives() -> Result<ExitCode, String> {
         if d.drive.read_only {
             flags.push("read-only".into());
         }
+        if let Some(c) = &d.drive.connection {
+            let mut link = c.bus.clone().unwrap_or_default();
+            if let Some(bps) = c.link_bps {
+                link = format!(
+                    "{link}@{}",
+                    gecko_core::connection::human_bps(bps).replace(' ', "")
+                );
+            }
+            if !link.is_empty() {
+                flags.push(link);
+            }
+            if c.slow {
+                flags.push("SLOW-LINK".into());
+            }
+        }
         if d.master.is_some() {
             flags.push("gecko-master".into());
         }

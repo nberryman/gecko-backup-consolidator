@@ -9,8 +9,10 @@ const STEPS = [
       skipping duplicates and sorting everything into tidy folders.</p>
       <p><b>Your data is safe:</b></p>
       <ul>
-        <li>Source drives are only ever <b>read</b>. The only thing written to a source is a tiny
-          <code>Gecko-Source-Info.json</code> note so the drive can be recognised later (you can turn this off).</li>
+        <li>Source drives are only ever <b>read</b>. The only things written to a source are a tiny
+          <code>Gecko-Source-Info.json</code> note so the drive can be recognised later, and after a run a
+          <code>Gecko-Duplicates-….csv</code> listing its files that were already on the master. Both can be
+          turned off, and neither ever replaces an existing file.</li>
         <li>Nothing on the master is ever overwritten or deleted. New files are written under a temporary
           name and moved into place only when complete and verified.</li>
         <li>If the app or computer crashes, you can resume exactly where you left off.</li>

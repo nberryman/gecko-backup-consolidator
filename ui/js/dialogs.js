@@ -252,6 +252,7 @@ export async function settingsDialog(onSaved) {
         ${sel('theme', 'Appearance', [['system', 'Match system'], ['light', 'Light'], ['dark', 'Dark']])}
         ${chk('auto_accept_suggestions', 'Accept suggestions automatically', 'Queue every item with its suggested destination as soon as a scan finishes. You can still change queued items before they copy.')}
         ${chk('write_source_markers', 'Leave a marker file on source drives', 'Writes a small Gecko-Source-Info.json at the source root so the drive is recognised later. Never touches existing files; skipped on read-only media.')}
+        ${chk('write_source_duplicate_reports', 'Save a duplicate report on source drives', 'After each run, writes Gecko-Duplicates-….csv at the root of every source that had duplicates: each file, its hash, and the copy already on the master. Never replaces files; skipped on read-only media and in dry runs. The report is always in History too.')}
         <p class="muted small-text">Settings file: <span class="mono">${esc(info.settings_path)}</span></p>`;
     } else if (tab === 'organization') {
       body.innerHTML = `<p class="small-text muted">Rename folders, choose date organization, change which extensions belong where, or add your own categories.
@@ -347,6 +348,57 @@ export async function settingsDialog(onSaved) {
 // History & reports
 // ---------------------------------------------------------------------------------------
 
+async function exportAs(s, format) {
+  const stamp = new Date(s.started * 1000).toISOString().slice(0, 19).replace(/[:T]/g, '-');
+  const name = format === 'duplicates_csv' ? `gecko-duplicates-${stamp}.csv` : `gecko-report-${stamp}.${format}`;
+  const ext = name.split('.').pop();
+  const path = await dialog.save({ defaultPath: name, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
+  if (!path) return;
+  await guard(invoke('export_report', { sessionDir: s.dir, path, format }), `Report saved to ${path}`);
+}
+
+// Files a session didn't copy because identical content was already on the master.
+function duplicatesDialog(session) {
+  const PAGE = 200;
+  let offset = 0;
+  let filter = '';
+  const m = modal({
+    title: `Duplicates — ${date(session.started)}`,
+    wide: true,
+    body: `<div class="row gap mb-10">
+        <input class="flex-1" type="text" id="dp-filter" placeholder="Filter by file, drive, kept copy or hash…">
+        <button class="btn small" id="dp-csv">Export CSV</button>
+      </div>
+      <p class="small-text muted" id="dp-summary">Loading…</p>
+      <div class="scroll-52"><table class="grid dups"><thead><tr><th>Duplicate found</th><th class="num">Size</th><th>Hash (BLAKE3)</th><th>Kept copy on master</th><th>First found on</th></tr></thead><tbody id="dp-rows"></tbody></table></div>
+      <div class="row gap mt-10"><span class="muted small-text" id="dp-range"></span><span class="spacer"></span>
+        <button class="btn small" id="dp-prev">Previous</button><button class="btn small" id="dp-next">Next</button></div>`,
+    buttons: [{ label: 'Close', cls: 'primary' }],
+  });
+  async function load() {
+    const page = await guard(invoke('session_duplicates', { sessionDir: session.dir, offset, limit: PAGE, filter }));
+    if (!page) return;
+    $('#dp-summary', m.el).textContent = page.total
+      ? `${num(page.total)} duplicate${page.total === 1 ? '' : 's'}${filter ? ' matching' : ''} · ${bytes(page.total_bytes)} not copied again. Each was identical (same content hash) to a file already on the master.`
+      : filter ? 'No duplicates match.' : 'No duplicates in this run.';
+    $('#dp-rows', m.el).innerHTML = page.rows.map((r) => `<tr>
+        <td><b>${esc(r.source)}</b><div class="mono">${esc(r.path)}</div></td>
+        <td class="num">${bytes(r.size)}</td>
+        <td class="mono hash" title="${esc(r.hash || 'Not recorded for encrypted items or zipped folders')}">${r.hash ? `${esc(r.hash.slice(0, 16))}…` : '—'}</td>
+        <td class="mono">${esc(r.kept_at)}</td>
+        <td>${r.first_source ? `<b>${esc(r.first_source)}</b><div class="mono">${esc(r.first_path || '')}</div>` : '<span class="muted">—</span>'}</td></tr>`).join('');
+    $('#dp-range', m.el).textContent = page.total ? `${num(offset + 1)}–${num(Math.min(offset + PAGE, page.total))} of ${num(page.total)}` : '';
+    $('#dp-prev', m.el).disabled = offset === 0;
+    $('#dp-next', m.el).disabled = offset + PAGE >= page.total;
+  }
+  let t;
+  $('#dp-filter', m.el).oninput = (e) => { clearTimeout(t); t = setTimeout(() => { filter = e.target.value.trim(); offset = 0; load(); }, 250); };
+  $('#dp-prev', m.el).onclick = () => { offset = Math.max(0, offset - PAGE); load(); };
+  $('#dp-next', m.el).onclick = () => { offset += PAGE; load(); };
+  $('#dp-csv', m.el).onclick = () => exportAs(session, 'duplicates_csv');
+  load();
+}
+
 export async function historyDialog() {
   const sessions = await guard(invoke('sessions'));
   const m = modal({
@@ -360,23 +412,15 @@ export async function historyDialog() {
            <td>${esc(s.sources.join(', ') || '—')}</td>
            <td class="num"><button class="btn small" data-sum="${i}">Summary</button>
              <button class="btn small" data-html="${i}">HTML report</button>
-             <button class="btn small" data-csv="${i}">CSV</button></td></tr>`).join('')}
+             <button class="btn small" data-csv="${i}">CSV</button>
+             <button class="btn small" data-dups="${i}">Duplicates</button></td></tr>`).join('')}
          </tbody></table><div class="mt-14" id="h-sum"></div>`
       : '<p class="empty">No sessions yet. Open a master to see its history.</p>',
     buttons: [{ label: 'Close', cls: 'primary' }],
   });
-  async function exportAs(i, format) {
-    const s = sessions[i];
-    const stamp = new Date(s.started * 1000).toISOString().slice(0, 19).replace(/[:T]/g, '-');
-    const path = await dialog.save({
-      defaultPath: `gecko-report-${stamp}.${format}`,
-      filters: [{ name: format.toUpperCase(), extensions: [format] }],
-    });
-    if (!path) return;
-    await guard(invoke('export_report', { sessionDir: s.dir, path, format }), `Report saved to ${path}`);
-  }
-  for (const b of $$('[data-html]', m.el)) b.onclick = () => exportAs(Number(b.dataset.html), 'html');
-  for (const b of $$('[data-csv]', m.el)) b.onclick = () => exportAs(Number(b.dataset.csv), 'csv');
+  for (const b of $$('[data-dups]', m.el)) b.onclick = () => duplicatesDialog(sessions[Number(b.dataset.dups)]);
+  for (const b of $$('[data-html]', m.el)) b.onclick = () => exportAs(sessions[Number(b.dataset.html)], 'html');
+  for (const b of $$('[data-csv]', m.el)) b.onclick = () => exportAs(sessions[Number(b.dataset.csv)], 'csv');
   for (const b of $$('[data-sum]', m.el)) b.onclick = async () => {
     const sum = await guard(invoke('report_summary', { sessionDir: sessions[Number(b.dataset.sum)].dir }));
     $('#h-sum', m.el).innerHTML = `<h3 class="mb-6">Session ${esc(sum.session_id.slice(0, 8))}</h3>

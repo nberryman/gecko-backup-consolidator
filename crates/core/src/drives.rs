@@ -1,5 +1,6 @@
 //! Drive enumeration and free-space queries (cross-platform via `sysinfo`).
 
+use crate::connection::Connection;
 use crate::util::{display_path, normalize_path};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -26,6 +27,8 @@ pub struct DriveInfo {
     pub kind: DriveKind,
     /// The volume runs the operating system or holds the user's home folder.
     pub is_system: bool,
+    /// Bus and link speed (macOS and Linux; `None` elsewhere or when unknown).
+    pub connection: Option<Connection>,
 }
 
 /// Returns true if `mount` is the OS volume or holds the current user's home folder.
@@ -138,6 +141,13 @@ fn is_pseudo(fs: &str, mount: &Path) -> bool {
         || m.starts_with("/var/lib/docker")
 }
 
+fn is_network_fs(fs: &str) -> bool {
+    matches!(
+        fs.to_ascii_lowercase().as_str(),
+        "smbfs" | "cifs" | "smb3" | "nfs" | "nfs4" | "afpfs" | "webdav" | "fuse.sshfs" | "9p"
+    )
+}
+
 /// Lists mounted, user-relevant drives.
 pub fn list_drives() -> Vec<DriveInfo> {
     let Ok(disks) = sysinfo::Disks::new_with_refreshed_list() else {
@@ -160,11 +170,33 @@ pub fn list_drives() -> Vec<DriveInfo> {
                 _ => DriveKind::Unknown,
             },
             is_system: is_system_mount(d.mount_point()),
+            connection: None,
         })
         .collect();
     // On some systems the same volume appears twice (e.g. bind mounts); keep the first.
     let mut seen = std::collections::HashSet::new();
     out.retain(|d| seen.insert(d.mount_point.clone()));
+    // Network shares have no local bus; asking about them can stall.
+    let local: Vec<usize> = (0..out.len())
+        .filter(|&i| !is_network_fs(&out[i].file_system))
+        .collect();
+    let mounts: Vec<&Path> = local
+        .iter()
+        .map(|&i| out[i].mount_point.as_path())
+        .collect();
+    let conns = crate::connection::for_mounts(&mounts);
+    for (i, c) in local.into_iter().zip(conns) {
+        let d = &mut out[i];
+        // USB bridges often hide the drive type from sysinfo, but the OS may still know.
+        if d.kind == DriveKind::Unknown {
+            match c.as_ref().and_then(|c| c.solid_state) {
+                Some(true) => d.kind = DriveKind::Ssd,
+                Some(false) => d.kind = DriveKind::Hdd,
+                None => {}
+            }
+        }
+        d.connection = c;
+    }
     out.sort_by(|a, b| a.mount_point.cmp(&b.mount_point));
     out
 }
@@ -207,6 +239,7 @@ pub struct SpaceInfo {
     pub is_system: bool,
     pub kind: Option<DriveKind>,
     pub removable: bool,
+    pub connection: Option<Connection>,
 }
 
 pub fn space_for_path(path: &Path) -> SpaceInfo {
@@ -220,6 +253,7 @@ pub fn space_for_path(path: &Path) -> SpaceInfo {
             is_system: d.is_system,
             kind: Some(d.kind),
             removable: d.removable,
+            connection: d.connection.clone(),
         })
         .unwrap_or_default()
 }

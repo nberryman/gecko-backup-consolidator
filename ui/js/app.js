@@ -271,7 +271,9 @@ function renderMaster(s) {
         <div class="row gap wrap small-text muted">
           <span>${esc(m.file_system || '?')}</span>·<span>${num(m.catalog.files)} files stored (${bytes(m.catalog.bytes)})</span>
           ${m.known_sources.length ? `·<span>${m.known_sources.length} source drive(s) so far</span>` : ''}
+          ${linkBadge(m.connection)}
         </div>
+        ${linkNote(m.connection)}
         <div class="row gap wrap">
           <button class="btn small" id="btn-reveal">Show in file manager</button>
           <button class="btn small" id="btn-key">${m.unlocked ? '🔓 Encryption unlocked' : m.encryption_enabled ? '🔒 Unlock encryption' : 'Set up encryption'}</button>
@@ -329,7 +331,8 @@ function renderSources(s) {
           <div class="small-text muted">${scanning
             ? `${num(x.progress.files)} files · ${bytes(x.progress.bytes)} found${x.progress.current ? ` · <span class="mono">${esc(x.progress.current.slice(-60))}</span>` : ''}`
             : `${num(x.files)} files · ${bytes(x.bytes)} to consider · ${esc(x.file_system)}${x.pending ? ` · <b>${num(x.pending)} awaiting decisions</b>` : ''}`}
-            ${x.scan_errors ? ` · <span class="badge warn">${num(x.scan_errors)} unreadable</span>` : ''}</div>
+            ${x.scan_errors ? ` · <span class="badge warn">${num(x.scan_errors)} unreadable</span>` : ''} ${linkBadge(x.connection)}</div>
+          ${linkNote(x.connection)}
           ${prev ? `<div class="small-text muted">Seen before: first ${esc(date(prev.first_seen))}, last ${esc(date(prev.last_used))}${prev.masters?.length ? ` · into ${prev.masters.length} master(s)` : ''}</div>` : ''}
         </div>`;
     }).join('')
@@ -348,6 +351,24 @@ function renderSources(s) {
   }
 }
 
+// "USB · 480 Mb/s", "Thunderbolt", "Internal" — plus a warning line when the link is slow.
+function linkBadge(c) {
+  if (!c) return '';
+  const what = c.internal ? 'Internal' : c.bus || '';
+  const speed = c.link_bps ? humanBps(c.link_bps) : '';
+  const text = [what, speed].filter(Boolean).join(' · ');
+  if (!text) return '';
+  return `<span class="badge ${c.slow ? 'warn' : ''}" title="${esc(c.note || 'Connection')}">${esc(text)}</span>`;
+}
+function linkNote(c) {
+  if (!c?.note) return '';
+  return c.slow ? `<div class="alert warn small-text">${esc(c.note)}</div>` : `<div class="small-text muted">${esc(c.note)}</div>`;
+}
+function humanBps(b) {
+  if (b >= 1e9) { const g = b / 1e9; return `${Number.isInteger(g) ? g : g.toFixed(1)} Gb/s`; }
+  return `${Math.round(b / 1e6)} Mb/s`;
+}
+
 function renderDrives() {
   const body = $('#drives-body');
   const s = state.snap;
@@ -361,6 +382,7 @@ function renderDrives() {
         d.is_system ? '<span class="badge warn">system</span>' : '',
         d.removable ? '<span class="badge">removable</span>' : '',
         d.kind === 'hdd' ? '<span class="badge">HDD</span>' : d.kind === 'ssd' ? '<span class="badge">SSD</span>' : '',
+        linkBadge(d.connection),
         d.read_only ? '<span class="badge danger">read-only</span>' : '',
         d.master ? `<span class="badge green" title="Created ${esc(date(d.master.created))}">used as master</span>` : '',
         d.source ? `<span class="badge info" title="Last used ${esc(date(d.source.last_used))}">used as source · ${esc(new Date(d.source.last_used * 1000).toLocaleDateString())}</span>` : '',
@@ -370,6 +392,7 @@ function renderDrives() {
           <div class="card-sub">${esc(d.mount_point)}</div>
           ${spaceBlock(d.total_bytes, d.free_bytes)}
           <div class="badges">${badges}</div>
+          ${linkNote(d.connection)}
           <div class="drive-actions">
             <button class="btn small" data-master="${i}" ${busy || isMasterHere || d.read_only ? 'disabled' : ''} title="${d.is_system ? 'System drives are blocked as masters unless allowed in Settings' : ''}">Use as master</button>
             <button class="btn small" data-source="${i}" ${sourceRoots.has(d.mount_point) || isMasterHere ? 'disabled' : ''}>Add as source</button>

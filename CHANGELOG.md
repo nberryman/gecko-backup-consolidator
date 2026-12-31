@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-31
+
+### Added
+
+- Duplicate report: History → Duplicates lists every file a run skipped as a duplicate,
+  with its drive and path, size, BLAKE3 hash, the copy kept on the master and the drive
+  and path that copy originally came from. Filterable, exportable as CSV, and included in
+  the HTML report; the full CSV report gained a hash column.
+- After a run, each source drive that had duplicates gets `Gecko-Duplicates-<run>.csv` at
+  its root (on by default; Settings → General). Never replaces files and is skipped on
+  read-only media and in dry runs.
+- Drive connection and link speed (macOS and Linux): drives, sources and the master show
+  e.g. "USB · 480 Mb/s", with a warning when a drive runs at USB 2.0 speed or slower than
+  it supports (usually a cable or port problem). Also shown by `gecko drives`.
+
+### Changed
+
+- External SSDs that USB bridges hide from the drive-type check are now recognised through
+  the OS (macOS `diskutil`, Linux `/sys`), so SSD-to-SSD runs get parallel workers.
+
 ## [0.2.0] - 2026-12-31
 
 ### Added
@@ -50,6 +70,7 @@ All notable changes to this project are documented here. The format is based on
 - In-app guide and replayable tour, settings, opt-in GitHub update check and offline
   manifest comparison.
 
-[Unreleased]: https://github.com/nberryman/gecko-backup-consolidator/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/nberryman/gecko-backup-consolidator/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/nberryman/gecko-backup-consolidator/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/nberryman/gecko-backup-consolidator/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/nberryman/gecko-backup-consolidator/releases/tag/v0.1.0

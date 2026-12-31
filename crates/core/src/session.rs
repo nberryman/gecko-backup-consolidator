@@ -44,6 +44,10 @@ pub enum JournalEvent {
         o: String,
         s: u64,
         of: String,
+        /// BLAKE3 content hash (hex). Left out for encrypted content, whose catalog
+        /// entries use keyed hashes so a known file can't be confirmed from the logs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        h: Option<String>,
         ts: i64,
     },
     AlreadyConsolidated {

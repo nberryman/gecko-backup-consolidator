@@ -231,6 +231,9 @@ label { cursor: pointer; }
 .route-type small { color: var(--muted); }
 .route-type .r-files { margin-left: auto; }
 .ext-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+table.dups td { vertical-align: top; }
+table.dups .mono { font-size: 12px; word-break: break-all; }
+table.dups .hash { white-space: nowrap; color: var(--muted); }
 .ext-chips:empty { display: none; }
 .chip {
   border: 1px solid var(--line); background: var(--panel-2); color: inherit; border-radius: 999px;

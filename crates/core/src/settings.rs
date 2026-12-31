@@ -93,6 +93,9 @@ pub struct Settings {
     /// Leave a small `Gecko-Source-Info.json` on source drives so they can be recognised
     /// later. Never modifies existing files; silently skipped on read-only media.
     pub write_source_markers: bool,
+    /// After a run, save a CSV of the duplicates found on each source drive at its root
+    /// (`Gecko-Duplicates-<session>.csv`). Never replaces files; skipped on read-only media.
+    pub write_source_duplicate_reports: bool,
 
     /// Opt-in: query GitHub Releases for a newer version on startup.
     pub check_updates_on_startup: bool,
@@ -134,6 +137,7 @@ impl Default for Settings {
             allow_system_drive_as_master: false,
             suggest_encryption: true,
             write_source_markers: true,
+            write_source_duplicate_reports: true,
             check_updates_on_startup: false,
             theme: "system".into(),
             tutorial_seen: false,
