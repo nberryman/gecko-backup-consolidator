@@ -1647,12 +1647,6 @@ impl Engine {
             .iter()
             .any(|u| matches!(u.status, UnitStatus::Pending | UnitStatus::Queued));
         let dry = st.run.dry_run;
-        let status = if cancelled {
-            RunStatus::Cancelled
-        } else {
-            RunStatus::Done
-        };
-        st.run.status = status;
         let t = st.run.totals.clone();
         let msg = if dry {
             format!(
@@ -1718,6 +1712,13 @@ impl Engine {
             self.update_master_info();
             self.write_source_duplicate_reports();
         }
+        // Only now, with every marker and report written, is the run reported as finished:
+        // the CLI exits as soon as it sees this.
+        self.state().run.status = if cancelled {
+            RunStatus::Cancelled
+        } else {
+            RunStatus::Done
+        };
         self.bump();
     }
 

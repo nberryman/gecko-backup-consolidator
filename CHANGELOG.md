@@ -10,7 +10,12 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
-- New app icon and logo.
+- New app icon and logo, with a transparent background.
+
+### Fixed
+
+- A run is reported as finished only after source markers, master info and duplicate
+  reports are written, so the command-line tool can no longer exit before they are saved.
 
 ## [0.3.0] - 2026-12-31
 
