@@ -27,7 +27,9 @@ memory cards and folders, one after another. Gecko:
 - **Copies everything onto the master exactly once.** Files are compared by content (BLAKE3
   hash), not by name, so duplicates across drives and years are skipped. Gecko records where
   each one was found.
-- **Organizes as it goes.** Photos and videos can go into `Photos/2019/2019-07`, documents
+- **Organizes as it goes.** Photos and videos go into `Photos/<folder name>` and
+  `Videos/<folder name>` (or by date, like `Photos/2019/2019-07`, if you prefer). A folder
+  that mixes types can be split so each type lands in its own category. Documents go
   into `Documents`, software projects stay intact under `Projects`, and mixed folders keep
   their original structure under `Drive Archives/<drive>`. You can rename every folder and
   add your own categories.
@@ -80,7 +82,7 @@ In short:
 
 ```text
 Backup Master/
-├─ Photos/2019/2019-07/…          Videos/…   Music/…   Audio/…   Documents/…   eBooks/…
+├─ Photos/Alaska Pictures/…        Videos/…   Music/…   Audio/…   Documents/…   eBooks/…
 ├─ Design/…   3D & CAD/…   Applications/…   Games/…   Archives & Disk Images/…   Email & Contacts/…
 ├─ Fonts/…   Data/…   Code/…   Other/…
 ├─ Projects/<project>/…            software projects kept intact (+ node_modules.zip)

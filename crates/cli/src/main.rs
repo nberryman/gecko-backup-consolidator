@@ -205,6 +205,19 @@ fn describe(d: &gecko_core::plan::Decision) -> String {
         Action::Custom { path } => format!("custom: {path}"),
         Action::Zip => "zip".into(),
         Action::Skip => "skip".into(),
+        Action::ByType { routes } => {
+            let parts: Vec<String> = routes
+                .iter()
+                .map(|r| {
+                    let to = describe(&gecko_core::plan::Decision {
+                        action: r.action.clone(),
+                        encrypt: EncryptMode::Plain,
+                    });
+                    format!("{} → {to}", r.cat)
+                })
+                .collect();
+            format!("by type: {}", parts.join(", "))
+        }
     };
     match d.encrypt {
         EncryptMode::Plain => a,

@@ -33,8 +33,9 @@ const STEPS = [
   },
   {
     title: '3 · Answer questions — or don’t',
-    body: `<p>For each group, Gecko suggests a destination (for example <b>Photos → by year and month</b>)
-      in the <b>Decisions</b> panel. Accept it, pick another folder, zip it, encrypt it or skip it.</p>
+    body: `<p>For each group, Gecko suggests a destination (for example <b>Photos → Alaska Pictures</b>)
+      in the <b>Decisions</b> panel. Accept it, pick another folder, split it by file type, zip it, encrypt it
+      or skip it.</p>
       <p>Answering never blocks anything: decided items go to the <b>Queue</b> and start copying while you
       keep answering. Use <b>Apply to similar</b> or <b>Accept all suggestions</b> to go fast, and
       <b>Choose files…</b> to leave out individual files.</p>`,
@@ -123,8 +124,8 @@ It never modifies or deletes anything on your sources and never overwrites anyth
 
 <h2>How the master is organized</h2>
 <div class="tree">Backup Master/
-├─ Photos/2019/2019-07/IMG_0001.jpg      ← photos & videos by capture date (optional)
-├─ Videos/2021/2021-12/clip.mov
+├─ Photos/Alaska Pictures/IMG_0001.jpg   ← named after the source folder, or by date (optional)
+├─ Videos/Alaska Pictures/clip.mov       ← videos from the same folder, split by type
 ├─ Music/  Audio/  Documents/  eBooks/  Design/  3D &amp; CAD/
 ├─ Projects/my-website/…                 ← software projects kept intact
 │  └─ node_modules.zip                   ← dependency folders zipped (optional)

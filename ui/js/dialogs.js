@@ -113,61 +113,81 @@ export function passphraseDialog(existing) {
 // File chooser (exclude individual files)
 // ---------------------------------------------------------------------------------------
 
-export function filesDialog(unit) {
+// `cats`: the category list (for labels). `category`: start filtered to one file type.
+export function filesDialog(unit, cats, category = '') {
   const PAGE = 200;
   let offset = 0;
   let filter = '';
-  let page = { total: 0, rows: [] };
+  let page = { total: 0, excluded: 0, rows: [], extensions: [] };
+  const label = (id) => cats.find((c) => c.id === id)?.label || id;
+  const typeOpts = `<option value="">All types (${num(unit.file_count)})</option>`
+    + unit.breakdown.map((b) => `<option value="${esc(b.id)}" ${b.id === category ? 'selected' : ''}>${esc(label(b.id))} (${num(b.files)})</option>`).join('');
   const m = modal({
     title: `Choose files — ${unit.name}`,
     wide: true,
     body: `<div class="row gap mb-10">
-        <input class="flex-1" type="text" id="f-filter" placeholder="Filter by name or path…">
-        <button class="btn small" id="f-ex-page">Exclude shown</button>
-        <button class="btn small" id="f-in-page">Include shown</button>
+        <select id="f-cat" aria-label="File type">${typeOpts}</select>
+        <input class="flex-1" type="text" id="f-filter" placeholder="Filter by name, path or extension (e.g. .thm)…">
       </div>
-      <p class="small-text muted">Unchecked files are skipped. Excluded so far: <b id="f-excount">${num(unit.excluded_count)}</b>.</p>
+      <div class="ext-chips mb-10" id="f-exts"></div>
+      <div class="row gap wrap mb-10">
+        <span class="small-text muted flex-1" id="f-summary"></span>
+        <button class="btn small" id="f-ex-all">Exclude all matching</button>
+        <button class="btn small" id="f-in-all">Include all matching</button>
+      </div>
       <div class="scroll-52"><table class="grid"><thead><tr><th></th><th>File</th><th>Type</th><th class="num">Size</th><th>Modified</th></tr></thead><tbody id="f-rows"></tbody></table></div>
       <div class="row gap mt-10"><span class="muted small-text" id="f-range"></span><span class="spacer"></span>
         <button class="btn small" id="f-prev">Previous</button><button class="btn small" id="f-next">Next</button></div>`,
     buttons: [{ label: 'Done', cls: 'primary' }],
   });
+  const query = () => ({ unitId: unit.id, filter, category: category || null });
+  function summary() {
+    const what = category ? `${label(category)} files` : 'files';
+    $('#f-summary', m.el).textContent = `${num(page.total)} ${what}${filter ? ' matching' : ''} · ${num(page.excluded)} excluded (unchecked files are skipped)`;
+    $('#f-ex-all', m.el).disabled = page.total === 0 || page.excluded === page.total;
+    $('#f-in-all', m.el).disabled = page.excluded === 0;
+  }
   async function load() {
-    page = await guard(invoke('unit_files', { unitId: unit.id, offset, limit: PAGE, filter }));
+    page = await guard(invoke('unit_files', { ...query(), offset, limit: PAGE }));
     const tb = $('#f-rows', m.el);
     tb.innerHTML = page.rows.map((r, i) => `<tr class="${r.excluded ? 'excluded' : ''}">
         <td><input type="checkbox" data-i="${i}" ${r.excluded ? '' : 'checked'} aria-label="Include file"></td>
         <td class="mono">${esc(r.rel)} ${r.sensitive ? '<span class="badge warn">sensitive</span>' : ''}</td>
-        <td>${esc(r.category)}</td><td class="num">${bytes(r.size)}</td><td>${esc(date(r.mtime))}</td></tr>`).join('')
+        <td>${esc(label(r.category))}</td><td class="num">${bytes(r.size)}</td><td>${esc(date(r.mtime))}</td></tr>`).join('')
       || '<tr><td colspan="5" class="empty">No files match.</td></tr>';
+    $('#f-exts', m.el).innerHTML = page.extensions.map((e) => {
+      const ext = e.ext ? `.${e.ext}` : '(no extension)';
+      return `<button class="chip ${filter === ext ? 'on' : ''}" data-ext="${esc(e.ext ? ext : '')}" ${e.ext ? '' : 'disabled'} title="${bytes(e.bytes)}">${esc(ext)} <b>${num(e.files)}</b></button>`;
+    }).join('');
     $('#f-range', m.el).textContent = page.total ? `${num(offset + 1)}–${num(Math.min(offset + PAGE, page.total))} of ${num(page.total)}` : '';
     $('#f-prev', m.el).disabled = offset === 0;
     $('#f-next', m.el).disabled = offset + PAGE >= page.total;
+    summary();
     for (const cb of $$('input[data-i]', tb)) {
       cb.onchange = async () => {
         const r = page.rows[Number(cb.dataset.i)];
         await guard(invoke('set_files_excluded', { unitId: unit.id, rels: [r.rel], excluded: !cb.checked }));
         r.excluded = !cb.checked;
         cb.closest('tr').classList.toggle('excluded', r.excluded);
-        bump(r.excluded ? 1 : -1);
+        page.excluded += r.excluded ? 1 : -1;
+        summary();
       };
     }
+    for (const b of $$('[data-ext]', m.el)) {
+      b.onclick = () => { filter = filter === b.dataset.ext ? '' : b.dataset.ext; $('#f-filter', m.el).value = filter; offset = 0; load(); };
+    }
   }
-  let exCount = unit.excluded_count;
-  function bump(d) { exCount = Math.max(0, exCount + d); $('#f-excount', m.el).textContent = num(exCount); }
   async function setAll(excluded) {
-    const rels = page.rows.filter((r) => r.excluded !== excluded).map((r) => r.rel);
-    if (!rels.length) return;
-    await guard(invoke('set_files_excluded', { unitId: unit.id, rels, excluded }));
-    bump(excluded ? rels.length : -rels.length);
+    await guard(invoke('set_matching_excluded', { ...query(), excluded }));
     await load();
   }
   let t;
   $('#f-filter', m.el).oninput = (e) => { clearTimeout(t); t = setTimeout(() => { filter = e.target.value; offset = 0; load(); }, 250); };
+  $('#f-cat', m.el).onchange = (e) => { category = e.target.value; offset = 0; load(); };
   $('#f-prev', m.el).onclick = () => { offset = Math.max(0, offset - PAGE); load(); };
   $('#f-next', m.el).onclick = () => { offset += PAGE; load(); };
-  $('#f-ex-page', m.el).onclick = () => setAll(true);
-  $('#f-in-page', m.el).onclick = () => setAll(false);
+  $('#f-ex-all', m.el).onclick = () => setAll(true);
+  $('#f-in-all', m.el).onclick = () => setAll(false);
   load();
   return m.result;
 }

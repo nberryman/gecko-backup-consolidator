@@ -1,6 +1,6 @@
 //! User-tunable settings. Serialized as JSON in the platform config directory.
 
-use crate::categories::{default_categories, CategoryDef};
+use crate::categories::{default_categories, ids, CategoryDef, DateMode};
 use serde::{Deserialize, Serialize};
 
 /// What to do with dependency/cache folders such as `node_modules`.
@@ -100,7 +100,15 @@ pub struct Settings {
     pub theme: String,
     /// Has the first-run tutorial been completed?
     pub tutorial_seen: bool,
+    /// Format version of this file, used to migrate defaults that changed. Missing in
+    /// files written by 0.1.0, which therefore load as 0.
+    #[serde(default)]
+    pub settings_version: u32,
 }
+
+/// Current `Settings::settings_version`.
+/// - 1: Photos and Videos default to keeping folder names instead of year/month.
+pub const SETTINGS_VERSION: u32 = 1;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -129,6 +137,7 @@ impl Default for Settings {
             check_updates_on_startup: false,
             theme: "system".into(),
             tutorial_seen: false,
+            settings_version: SETTINGS_VERSION,
         }
     }
 }
@@ -156,6 +165,18 @@ impl Settings {
     /// Fixes up values that could break the engine (empty names, missing built-ins).
     pub fn normalize(&mut self) {
         let defaults = default_categories();
+        if self.settings_version < 1 {
+            // 0.1.0 sorted photos and videos into year/month folders by default. Folder
+            // names ("Alaska Pictures") are kept now; date layouts stay one click away.
+            for c in &mut self.categories {
+                if matches!(c.id.as_str(), ids::PHOTOS | ids::VIDEOS)
+                    && c.date_mode == DateMode::YearMonth
+                {
+                    c.date_mode = DateMode::KeepFolders;
+                }
+            }
+        }
+        self.settings_version = SETTINGS_VERSION;
         // Built-ins added in newer versions are inserted after the built-in that precedes
         // them in the default order, so extension priority matches a fresh install.
         for (i, d) in defaults.iter().enumerate() {
@@ -272,6 +293,31 @@ mod tests {
         assert!(glob_match("photos/*.jpg", "photos/a.jpg"));
         assert!(!glob_match("photos/*.jpg", "photos/sub/a.jpg"));
         assert!(glob_match("Thumbs.db", "a/Thumbs.db"));
+    }
+
+    #[test]
+    fn migrates_old_photo_video_date_mode() {
+        let mut s = Settings {
+            settings_version: 0,
+            ..Default::default()
+        };
+        for c in &mut s.categories {
+            c.date_mode = DateMode::YearMonth;
+        }
+        s.normalize();
+        let mode = |id: &str| s.categories.iter().find(|c| c.id == id).unwrap().date_mode;
+        assert_eq!(mode("photos"), DateMode::KeepFolders);
+        assert_eq!(mode("videos"), DateMode::KeepFolders);
+        assert_eq!(
+            mode("music"),
+            DateMode::YearMonth,
+            "only the changed defaults move"
+        );
+        assert_eq!(s.settings_version, SETTINGS_VERSION);
+        // A user who picks year/month again keeps it.
+        s.categories[0].date_mode = DateMode::YearMonth;
+        s.normalize();
+        assert_eq!(s.categories[0].date_mode, DateMode::YearMonth);
     }
 
     #[test]

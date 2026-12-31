@@ -186,8 +186,24 @@ fn unit_files(
     offset: usize,
     limit: usize,
     filter: String,
+    category: Option<String>,
 ) -> CmdResult<gecko_core::engine::FilePage> {
-    state.engine.unit_files(unit_id, offset, limit, &filter)
+    state
+        .engine
+        .unit_files(unit_id, offset, limit, &filter, category.as_deref())
+}
+
+#[tauri::command]
+fn set_matching_excluded(
+    state: State<AppState>,
+    unit_id: u64,
+    filter: String,
+    category: Option<String>,
+    excluded: bool,
+) -> CmdResult<u64> {
+    state
+        .engine
+        .set_matching_excluded(unit_id, &filter, category.as_deref(), excluded)
 }
 
 #[tauri::command]
@@ -438,6 +454,7 @@ pub fn run() {
             undecide,
             unit_files,
             set_files_excluded,
+            set_matching_excluded,
             analyze_duplicates,
             start,
             pause,

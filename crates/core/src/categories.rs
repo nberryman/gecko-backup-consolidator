@@ -49,6 +49,8 @@ fn yes() -> bool {
 pub mod ids {
     pub const PHOTOS: &str = "photos";
     pub const VIDEOS: &str = "videos";
+    pub const MUSIC: &str = "music";
+    pub const AUDIO: &str = "audio";
     pub const CODE: &str = "code";
     pub const GAMES: &str = "games";
     pub const PROJECTS: &str = "projects";
@@ -71,7 +73,7 @@ fn cat(id: &str, label: &str, exts: &str, date_mode: DateMode) -> CategoryDef {
 
 /// The default category list. Order is the order shown in the UI.
 pub fn default_categories() -> Vec<CategoryDef> {
-    use DateMode::*;
+    use DateMode::KeepFolders;
     vec![
         cat(
             "photos",
@@ -79,14 +81,14 @@ pub fn default_categories() -> Vec<CategoryDef> {
             "jpg jpeg jpe jfif png gif bmp tif tiff webp heic heif avif jxl \
              raw cr2 cr3 crw nef nrw arw srf sr2 dng orf rw2 raf pef srw x3f 3fr erf kdc mrw rwl iiq \
              aae xmp thm",
-            YearMonth,
+            KeepFolders,
         ),
         cat(
             "videos",
             "Videos",
             "mp4 m4v mov qt avi mkv wmv flv f4v webm mpg mpeg mpe m2v mts m2ts ts vob 3gp 3g2 \
              mxf ogv dv insv lrv braw r3d",
-            YearMonth,
+            KeepFolders,
         ),
         cat(
             "music",

@@ -56,12 +56,20 @@ After a scan, `plan::build_units` walks the folder tree from the top:
    units, and their zips are placed next to where the folder would be.
 6. A folder where one category makes up at least 90% of the bytes (and most of the files)
    becomes a **Homogeneous** unit, sent to that category.
-7. A folder with at least 5,000 files averaging under 256 KB becomes **ManySmallFiles**
+7. A folder where photos, videos, music and audio together make up at least 90% becomes a
+   **Media** unit.
+8. A folder with at least 5,000 files averaging under 256 KB becomes **ManySmallFiles**
    (suggested: zip).
-8. Below the maximum split depth, a mixed folder becomes **Mixed** (kept as-is under
+9. Below the maximum split depth, a mixed folder becomes **Mixed** (kept as-is under
    *Drive Archives*).
-9. Otherwise, the folder's own files are grouped by category into **Loose** units, and the
+10. Otherwise, the folder's own files are grouped by category into **Loose** units, and the
    walk continues into each subfolder.
+
+A Homogeneous or Media unit that holds two or more media types is suggested as a **split by
+type** (`Action::ByType`): each file category gets its own route (a category, Drive Archives,
+a custom folder or skip), so photos land in `Photos/<folder>` and videos in
+`Videos/<folder>`. Any unit can be split this way from the decision card. Types without a
+route keep their original structure.
 
 All thresholds can be changed in Settings. Because scanned files are sorted by path, each
 folder's subtree is a contiguous range, which keeps unit membership checks fast.

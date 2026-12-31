@@ -27,6 +27,7 @@ const KIND = {
   system_backup: { label: 'System backup', icon: 'SYS' },
   game_library: { label: 'Game library', icon: 'GAM' },
   sensitive: { label: 'Sensitive', icon: 'KEY' },
+  media: { label: 'Photos & videos', icon: null },
   mixed: { label: 'Mixed', icon: 'MIX' },
 };
 
@@ -65,6 +66,12 @@ function describeDecision(d) {
     case 'custom': s = `Custom: ${a.path}`; break;
     case 'zip': s = 'One zip file'; break;
     case 'skip': s = 'Skip'; break;
+    case 'by_type': {
+      const to = a.routes.filter((r) => r.action.type !== 'skip').map((r) => describeDecision({ action: r.action, encrypt: 'plain' }));
+      s = `Split by type → ${[...new Set(to)].join(', ') || 'nothing'}`;
+      if (a.routes.some((r) => r.action.type === 'skip')) s += ' (some types skipped)';
+      break;
+    }
     default: s = a.type;
   }
   if (d.encrypt === 'all') s += ' · encrypted';
@@ -388,15 +395,64 @@ function breakdownHtml(u) {
   return `<div class="bar stacked big">${segs}</div><div class="legend">${legend}</div>`;
 }
 
-function destOptions(selected) {
+// `whole`: options that only make sense for a whole item (zip, split), not for one file type.
+function destOptions(selected, { whole = true, split = false } = {}) {
   const cats = categories().filter((c) => c.enabled && c.id !== 'drive_archives');
-  return `<optgroup label="Categories">${cats.map((c) => `<option value="cat:${esc(c.id)}" ${selected === `cat:${c.id}` ? 'selected' : ''}>${esc(c.folder)}</option>`).join('')}</optgroup>
+  const opt = (v, l) => `<option value="${v}" ${selected === v ? 'selected' : ''}>${l}</option>`;
+  return `${split ? `<optgroup label="By type">${opt('bytype', 'Split by file type…')}</optgroup>` : ''}
+    <optgroup label="Categories">${cats.map((c) => opt(`cat:${esc(c.id)}`, esc(c.folder))).join('')}</optgroup>
     <optgroup label="Other">
-      <option value="keep" ${selected === 'keep' ? 'selected' : ''}>Drive Archives — keep original structure</option>
-      <option value="zip" ${selected === 'zip' ? 'selected' : ''}>One zip file</option>
-      <option value="custom" ${selected === 'custom' ? 'selected' : ''}>Custom folder…</option>
-      <option value="skip" ${selected === 'skip' ? 'selected' : ''}>Skip (don't copy)</option>
+      ${opt('keep', 'Drive Archives — keep original structure')}
+      ${whole ? opt('zip', 'One zip file') : ''}
+      ${opt('custom', 'Custom folder…')}
+      ${opt('skip', "Skip (don't copy)")}
     </optgroup>`;
+}
+
+const ARRANGEMENTS = [['keep_folders', 'Keep folder name'], ['year', 'By year'], ['year_month', 'By year / month']];
+
+function arrOptions(selected) {
+  return ARRANGEMENTS.map(([v, l]) => `<option value="${v}" ${selected === v ? 'selected' : ''}>${l}</option>`).join('');
+}
+
+// Initial per-type routes: the suggestion's, or every type to its own category. Types with
+// no usable category (Other, disabled) follow the item's main type, as the engine does.
+function initialRoutes(u) {
+  const sug = u.suggestion.action;
+  const usable = (id) => { const c = catById(id); return c && c.enabled && id !== 'other' && c.extensions.length > 0; };
+  const main = u.breakdown.find((c) => usable(c.id))?.id;
+  return u.breakdown.map((b) => {
+    const given = sug.type === 'by_type' && sug.routes.find((r) => r.cat === b.id);
+    if (given) return given;
+    const t = usable(b.id) ? b.id : main;
+    return { cat: b.id, action: t ? { type: 'category', id: t, date_mode: catById(t).date_mode } : { type: 'keep_structure' } };
+  });
+}
+
+// Where an action puts this item's files, as a short example path.
+function previewPath(u, a) {
+  const base = u.key.dir ? u.key.dir.split('/').pop() : u.source_label;
+  const folder = (id) => catById(id)?.folder || id;
+  const y = new Date().getFullYear();
+  switch (a.type) {
+    case 'category':
+      if (a.date_mode === 'year') return `${folder(a.id)}/${y}/…`;
+      if (a.date_mode === 'year_month') return `${folder(a.id)}/${y}/${y}-07/…`;
+      return `${folder(a.id)}/${base}/…`;
+    case 'custom': return a.path ? `${a.path}/${base}/…` : '';
+    case 'keep_structure': return `${folder('drive_archives')}/${u.source_label}${u.key.dir ? `/${u.key.dir}` : ''}/…`;
+    case 'zip': return '';
+    default: return 'Not copied';
+  }
+}
+
+// Reads one destination (select + arrangement + custom path) into an action.
+function readAction(v, arr, custom) {
+  if (v.startsWith('cat:')) return { type: 'category', id: v.slice(4), date_mode: arr };
+  if (v === 'keep') return { type: 'keep_structure' };
+  if (v === 'zip') return { type: 'zip' };
+  if (v === 'skip') return { type: 'skip' };
+  return { type: 'custom', path: custom.trim() };
 }
 
 function actionKey(a) {
@@ -405,6 +461,7 @@ function actionKey(a) {
     case 'keep_structure': return 'keep';
     case 'zip': return 'zip';
     case 'custom': return 'custom';
+    case 'by_type': return 'bytype';
     default: return 'skip';
   }
 }
@@ -448,14 +505,27 @@ function renderDecision(s) {
       </div>
       <div class="stats"><span><b>${num(u.file_count)}</b> files</span><span><b>${bytes(u.bytes)}</b></span>
         ${u.sensitive_files ? `<span><b>${num(u.sensitive_files)}</b> look sensitive</span>` : ''}
-        ${u.excluded_count ? `<span><b>${num(u.excluded_count)}</b> excluded</span>` : ''}</div>
+        <span id="d-excluded" class="${u.excluded_count ? '' : 'hidden'}"><b>${num(u.excluded_count)}</b> excluded</span></div>
       ${breakdownHtml(u)}
       <div class="suggestion">Suggested: <b>${esc(describeDecision(sug))}</b><br><span class="muted">${esc(u.reason)}</span></div>
       <div class="choice-grid">
-        <label class="field"><span>Destination</span><select id="d-dest">${destOptions(sugKey)}</select></label>
-        <label class="field" id="d-arr-wrap"><span>Arrangement</span><select id="d-arr">
-          <option value="keep_folders">Keep folder names</option><option value="year">By year</option><option value="year_month">By year / month</option></select></label>
+        <label class="field"><span>Destination</span><select id="d-dest">${destOptions(sugKey, { split: u.breakdown.length > 1 })}</select></label>
+        <label class="field" id="d-arr-wrap"><span>Arrangement</span><select id="d-arr">${arrOptions('keep_folders')}</select></label>
         <label class="field hidden" id="d-custom-wrap"><span>Custom folder (inside the master)</span><input type="text" id="d-custom" placeholder="e.g. Family/Grandma's laptop"></label>
+        <div class="dest-preview" id="d-preview"></div>
+      </div>
+      <div class="routes hidden" id="d-routes">
+        ${initialRoutes(u).map((r) => {
+          const b = u.breakdown.find((x) => x.id === r.cat);
+          return `<div class="route" data-cat="${esc(r.cat)}">
+            <div class="route-type"><b data-sw="${catColor(r.cat)}">${esc(catById(r.cat)?.label || r.cat)}</b><small>${num(b.files)} files · ${bytes(b.bytes)}</small>
+              <button class="btn small ghost r-files" type="button">View files…</button></div>
+            <select class="r-dest" aria-label="Destination for ${esc(catById(r.cat)?.label || r.cat)}">${destOptions(actionKey(r.action), { whole: false })}</select>
+            <select class="r-arr" aria-label="Arrangement">${arrOptions(r.action.date_mode || 'keep_folders')}</select>
+            <input type="text" class="r-custom hidden" placeholder="Folder inside the master" value="${esc(r.action.path || '')}">
+            <div class="dest-preview r-preview"></div>
+          </div>`;
+        }).join('')}
       </div>
       <div class="field"><span>Encryption</span>
         <div class="seg" role="radiogroup" aria-label="Encryption">
@@ -476,19 +546,46 @@ function renderDecision(s) {
   applyBars(body);
   const dest = $('#d-dest', body);
   const arr = $('#d-arr', body);
+  const custom = $('#d-custom', body);
+  const encAll = $('input[name=enc][value=all]', body);
   if (sug.action.type === 'category') arr.value = sug.action.date_mode;
   for (const r of $$('input[name=enc]', body)) r.checked = r.value === sug.encrypt;
-  const sync = () => {
-    const v = dest.value;
+  // One destination row: shows the arrangement or custom field it needs and a path preview.
+  const syncRow = (sel, arrSel, customInput, preview, changed) => {
+    const v = sel.value;
     const isCat = v.startsWith('cat:');
-    $('#d-arr-wrap', body).classList.toggle('hidden', !isCat);
-    $('#d-custom-wrap', body).classList.toggle('hidden', v !== 'custom');
-    if (isCat && document.activeElement === dest) {
-      const c = catById(v.slice(4));
-      if (c) arr.value = c.date_mode;
+    if (arrSel.classList.contains('r-arr')) {
+      arrSel.classList.toggle('hidden', !isCat);
+      customInput.classList.toggle('hidden', v !== 'custom');
     }
+    if (isCat && changed) {
+      const c = catById(v.slice(4));
+      if (c) arrSel.value = c.date_mode;
+    }
+    const p = v === 'bytype' ? '' : previewPath(u, readAction(v, arrSel.value, customInput.value));
+    preview.textContent = p && `→ ${p}`;
   };
-  dest.onchange = sync;
+  const sync = (changed = false) => {
+    const split = dest.value === 'bytype';
+    $('#d-arr-wrap', body).classList.toggle('hidden', !dest.value.startsWith('cat:'));
+    $('#d-custom-wrap', body).classList.toggle('hidden', dest.value !== 'custom');
+    $('#d-routes', body).classList.toggle('hidden', !split);
+    syncRow(dest, arr, custom, $('#d-preview', body), changed);
+    // "Encrypt everything" stores the item as one zip, which can't be split.
+    encAll.disabled = split;
+    if (split && encAll.checked) $('input[name=enc][value=sensitive_only]', body).checked = true;
+  };
+  dest.onchange = () => sync(true);
+  arr.onchange = () => sync();
+  custom.oninput = () => sync();
+  for (const row of $$('.route', body)) {
+    const parts = [$('.r-dest', row), $('.r-arr', row), $('.r-custom', row), $('.r-preview', row)];
+    const s = (changed) => syncRow(...parts, changed);
+    parts[0].onchange = () => s(true);
+    parts[1].onchange = () => s(false);
+    parts[2].oninput = () => s(false);
+    s(false);
+  }
   sync();
   $('#d-accept', body).onclick = () => submitDecision(u, sug);
   $('#d-apply', body).onclick = () => {
@@ -496,22 +593,37 @@ function renderDecision(s) {
     if (d) submitDecision(u, d);
   };
   $('#d-skip', body).onclick = () => submitDecision(u, { action: { type: 'skip' }, encrypt: 'plain' });
-  $('#d-files', body).onclick = async () => { await filesDialog(u); state.decisionId = null; refresh(); };
+  // Keeps the card (and any split-by-type edits) and only refreshes the excluded count.
+  const files = async (cat) => {
+    await filesDialog(u, categories(), cat);
+    await refresh();
+    const fresh = state.snap?.pending.find((x) => x.id === u.id);
+    if (!fresh) return;
+    const el = $('#d-excluded', body);
+    el.classList.toggle('hidden', !fresh.excluded_count);
+    $('b', el).textContent = num(fresh.excluded_count);
+  };
+  $('#d-files', body).onclick = () => files('');
+  for (const row of $$('.route', body)) $('.r-files', row).onclick = () => files(row.dataset.cat);
 }
 
 function readForm(root) {
   const v = $('#d-dest', root).value;
   const encrypt = $$('input[name=enc]', root).find((r) => r.checked)?.value || 'plain';
-  let action;
-  if (v.startsWith('cat:')) action = { type: 'category', id: v.slice(4), date_mode: $('#d-arr', root).value };
-  else if (v === 'keep') action = { type: 'keep_structure' };
-  else if (v === 'zip') action = { type: 'zip' };
-  else if (v === 'skip') action = { type: 'skip' };
-  else {
-    const path = $('#d-custom', root).value.trim();
-    if (!path) { toast('Enter a custom folder name.', 'warning'); $('#d-custom', root).focus(); return null; }
-    action = { type: 'custom', path };
+  const missingPath = (input) => { toast('Enter a custom folder name.', 'warning'); input.focus(); return null; };
+  if (v === 'bytype') {
+    const routes = [];
+    for (const row of $$('.route', root)) {
+      const input = $('.r-custom', row);
+      const action = readAction($('.r-dest', row).value, $('.r-arr', row).value, input.value);
+      if (action.type === 'custom' && !action.path) return missingPath(input);
+      routes.push({ cat: row.dataset.cat, action });
+    }
+    return { action: { type: 'by_type', routes }, encrypt };
   }
+  const input = $('#d-custom', root);
+  const action = readAction(v, $('#d-arr', root).value, input.value);
+  if (action.type === 'custom' && !action.path) return missingPath(input);
   return { action, encrypt };
 }
 
