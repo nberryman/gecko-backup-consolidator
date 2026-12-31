@@ -3081,16 +3081,22 @@ mod tests {
         assert_eq!(t.files_copied, 9, "7 from drive 1 + p9 + report-v2");
         assert_eq!(t.duplicates, 2);
 
-        // The duplicate report names the hash and where the kept copy came from.
+        // The duplicate report names the hash and where the kept copy came from. The two
+        // drives are scanned in parallel, so either one may be copied first and the other
+        // then holds the duplicates.
         let session = e.sessions().into_iter().next().unwrap().dir;
         let dups = crate::report::duplicates(&session).unwrap();
         assert_eq!(dups.len(), 2);
+        let (dup_drive, kept_drive) = (dups[0].source.clone(), dups[0].first_source.clone());
         for d in dups.iter() {
-            assert_eq!(d.source, "Drive2");
+            assert_eq!(d.source, dup_drive);
             assert_eq!(d.hash.as_deref().map(str::len), Some(64));
-            assert_eq!(d.first_source.as_deref(), Some("Drive1"));
-            assert!(d.first_path.as_deref().unwrap().starts_with("Pics/p"));
+            assert_eq!(d.first_source, kept_drive);
+            assert!(d.first_path.as_deref().unwrap().ends_with(".jpg"));
         }
+        let mut drives = vec![dup_drive.as_str(), kept_drive.as_deref().unwrap()];
+        drives.sort();
+        assert_eq!(drives, ["Drive1", "Drive2"]);
         let page = crate::report::duplicate_page(&session, 0, 10, "p1.jpg").unwrap();
         assert_eq!(page.total, 1);
         let csv = master_dir.path().join("dups.csv");
@@ -3099,7 +3105,7 @@ mod tests {
             2
         );
 
-        // Drive 2 got its own report; drive 1 had no duplicates, so it got none.
+        // Only the drive holding the duplicates got a report.
         let reports_on = |t: &crate::testutil::TempDir| -> Vec<String> {
             std::fs::read_dir(t.path())
                 .unwrap()
@@ -3108,15 +3114,20 @@ mod tests {
                 .filter(|n| n.starts_with("Gecko-Duplicates-"))
                 .collect()
         };
-        let reports = reports_on(&src2);
+        let (dup_dir, other_dir) = if dup_drive == "Drive2" {
+            (&src2, &src1)
+        } else {
+            (&src1, &src2)
+        };
+        let reports = reports_on(dup_dir);
         assert_eq!(reports.len(), 1);
-        let text = std::fs::read_to_string(src2.path().join(&reports[0])).unwrap();
+        let text = std::fs::read_to_string(dup_dir.path().join(&reports[0])).unwrap();
         assert_eq!(text.lines().count(), 3, "header + 2 duplicates");
-        assert!(reports_on(&src1).is_empty());
+        assert!(reports_on(other_dir).is_empty());
         // Writing again for the same session never replaces the first report.
-        let src2_id = dups[0].source_id.clone();
         let again =
-            crate::report::write_source_duplicates(&session, &src2_id, src2.path()).unwrap();
+            crate::report::write_source_duplicates(&session, &dups[0].source_id, dup_dir.path())
+                .unwrap();
         assert!(again.unwrap().to_string_lossy().ends_with("-2.csv"));
 
         let root = e.master_root().unwrap();
