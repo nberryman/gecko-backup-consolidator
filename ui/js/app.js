@@ -559,8 +559,8 @@ function renderDecision(s) {
       <label class="check"><input type="checkbox" id="d-similar"><span>Apply to similar items from this drive
         <small>Every pending "${esc(kind.label)}" item of the same main type from ${esc(u.source_label)}.</small></span></label>
       <div class="decision-actions">
-        <button class="btn primary" id="d-accept" title="Enter">Accept suggestion <span class="kbd">Enter</span></button>
-        <button class="btn" id="d-apply">Use my choice</button>
+        <button class="btn primary" id="d-accept">Accept suggestion <span class="kbd">Enter</span></button>
+        <button class="btn" id="d-apply">Use my choice <span class="kbd hidden">Enter</span></button>
         <button class="btn" id="d-skip" title="S">Skip <span class="kbd">S</span></button>
         <span class="spacer"></span>
         <button class="btn ghost" id="d-files">Choose files…</button>
@@ -572,7 +572,20 @@ function renderDecision(s) {
   const custom = $('#d-custom', body);
   const encAll = $('input[name=enc][value=all]', body);
   if (sug.action.type === 'category') arr.value = sug.action.date_mode;
-  for (const r of $$('input[name=enc]', body)) r.checked = r.value === sug.encrypt;
+  for (const r of $$('input[name=enc]', body)) {
+    r.checked = r.value === sug.encrypt;
+    r.onchange = () => markEdited();
+  }
+  // Once the form differs from the suggestion, "Use my choice" becomes the primary (Enter) action.
+  let initialSig = null;
+  const markEdited = () => {
+    if (initialSig === null) return;
+    const edited = JSON.stringify(readForm(body, true)) !== initialSig;
+    for (const [btn, on] of [[$('#d-accept', body), !edited], [$('#d-apply', body), edited]]) {
+      btn.classList.toggle('primary', on);
+      $('.kbd', btn).classList.toggle('hidden', !on);
+    }
+  };
   // One destination row: shows the arrangement or custom field it needs and a path preview.
   const syncRow = (sel, arrSel, customInput, preview, changed) => {
     const v = sel.value;
@@ -597,19 +610,21 @@ function renderDecision(s) {
     // "Encrypt everything" stores the item as one zip, which can't be split.
     encAll.disabled = split;
     if (split && encAll.checked) $('input[name=enc][value=sensitive_only]', body).checked = true;
+    markEdited();
   };
   dest.onchange = () => sync(true);
   arr.onchange = () => sync();
   custom.oninput = () => sync();
   for (const row of $$('.route', body)) {
     const parts = [$('.r-dest', row), $('.r-arr', row), $('.r-custom', row), $('.r-preview', row)];
-    const s = (changed) => syncRow(...parts, changed);
+    const s = (changed) => { syncRow(...parts, changed); markEdited(); };
     parts[0].onchange = () => s(true);
     parts[1].onchange = () => s(false);
     parts[2].oninput = () => s(false);
     s(false);
   }
   sync();
+  initialSig = JSON.stringify(readForm(body, true));
   $('#d-accept', body).onclick = () => submitDecision(u, sug);
   $('#d-apply', body).onclick = () => {
     const d = readForm(body);
@@ -630,7 +645,8 @@ function renderDecision(s) {
   for (const row of $$('.route', body)) $('.r-files', row).onclick = () => files(row.dataset.cat);
 }
 
-function readForm(root) {
+// `quiet` reads the form as-is, without validating (used to tell whether it was edited).
+function readForm(root, quiet = false) {
   const v = $('#d-dest', root).value;
   const encrypt = $$('input[name=enc]', root).find((r) => r.checked)?.value || 'plain';
   const missingPath = (input) => { toast('Enter a custom folder name.', 'warning'); input.focus(); return null; };
@@ -639,14 +655,14 @@ function readForm(root) {
     for (const row of $$('.route', root)) {
       const input = $('.r-custom', row);
       const action = readAction($('.r-dest', row).value, $('.r-arr', row).value, input.value);
-      if (action.type === 'custom' && !action.path) return missingPath(input);
+      if (action.type === 'custom' && !action.path && !quiet) return missingPath(input);
       routes.push({ cat: row.dataset.cat, action });
     }
     return { action: { type: 'by_type', routes }, encrypt };
   }
   const input = $('#d-custom', root);
   const action = readAction(v, $('#d-arr', root).value, input.value);
-  if (action.type === 'custom' && !action.path) return missingPath(input);
+  if (action.type === 'custom' && !action.path && !quiet) return missingPath(input);
   return { action, encrypt };
 }
 
@@ -858,7 +874,8 @@ async function init() {
     if (modalOpen() || e.metaKey || e.ctrlKey || e.altKey) return;
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
-    if (e.key === 'Enter' && $('#d-accept')) { e.preventDefault(); $('#d-accept').click(); }
+    const primary = $('.decision-actions .btn.primary');
+    if (e.key === 'Enter' && primary) { e.preventDefault(); primary.click(); }
     if ((e.key === 's' || e.key === 'S') && $('#d-skip')) { e.preventDefault(); $('#d-skip').click(); }
   });
 

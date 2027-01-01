@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- When you change any setting on a decision card, "Use my choice" becomes the highlighted
+  button and Enter applies your choice instead of the suggestion. Changing the settings back
+  to the suggestion highlights "Accept suggestion" again.
+
 ### Fixed
 
 - Progress could show more done than the total (e.g. "439 GB of 144 GB") after using
