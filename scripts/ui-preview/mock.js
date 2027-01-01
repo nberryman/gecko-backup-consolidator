@@ -66,7 +66,7 @@
       rev, master,
       sources: [
         { id: 's1', label: 'OLD-BACKUP-2014', root: '/Volumes/OLD-BACKUP-2014', total_bytes: 931 * GB, free_bytes: 88 * GB, used_bytes: 843 * GB, file_system: 'ntfs', status: 'ready', progress: { files: 0, bytes: 0, dirs: 0, current: '' }, files: 412300, bytes: 612 * GB, skipped: null, scan_errors: 3, previous_marker: { first_seen: now - 86400 * 400, last_used: now - 86400 * 400, masters: [{}] }, units: 9, pending: pending.filter((u) => u.key.source_id === 's1').length },
-        { id: 's2', label: 'SD CARD', root: '/Volumes/SD CARD', total_bytes: 59 * GB, free_bytes: 12 * GB, used_bytes: 47 * GB, file_system: 'vfat', status: 'scanning', progress: { files: 1840, bytes: 22 * GB, dirs: 12, current: 'DCIM/100CANON' }, files: 1840, bytes: 22 * GB, skipped: null, scan_errors: 0, previous_marker: null, units: 1, pending: 1 },
+        { id: 's2', label: 'SD CARD', root: '/Volumes/SD CARD', total_bytes: 59 * GB, free_bytes: 12 * GB, used_bytes: 47 * GB, file_system: 'vfat', status: 'scanning', progress: { files: 1840, bytes: 22 * GB, dirs: 12, current: 'DCIM/100CANON/Summer_Trip_To_Grandmas_House_2019_Unsorted_Originals/IMG_20190714_153022_HDR_PORTRAIT.JPG' }, files: 1840, bytes: 22 * GB, skipped: null, scan_errors: 0, previous_marker: null, units: 1, pending: 1 },
       ],
       pending, pending_total: pending.length, queue, queue_total: queue.length, finished, finished_total: finished.length,
       estimate: { selected_bytes: 640 * GB, needed_min: 2400 * GB, needed_max: 3400 * GB, possible_duplicate_bytes: 1000 * GB, known_duplicate_bytes: 1.3 * GB, already_consolidated_bytes: 0, available_bytes: 3099 * GB, reserve_bytes: 1 * GB, status: 'warning',

@@ -3153,10 +3153,12 @@ mod tests {
         assert!(root.join("Gecko-Master-Info.json").is_file());
         assert!(root.join(".gecko/catalog.jsonl").is_file());
         // Nothing left in tmp.
-        assert_eq!(
-            std::fs::read_dir(root.join(".gecko/tmp")).unwrap().count(),
-            0
-        );
+        let left: Vec<_> = std::fs::read_dir(root.join(".gecko/tmp"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert!(left.is_empty(), "left in tmp: {left:?}");
 
         // Running again over the same sources copies nothing new.
         let e2 = Engine::new(test_settings());
