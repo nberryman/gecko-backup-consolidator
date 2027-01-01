@@ -273,11 +273,10 @@ function renderMaster(s) {
           ${m.known_sources.length ? `·<span>${m.known_sources.length} source drive(s) so far</span>` : ''}
           ${linkBadge(m.connection)}
         </div>
-        ${linkNote(m.connection)}
         <div class="row gap wrap">
           <button class="btn small" id="btn-reveal">Show in file manager</button>
           <button class="btn small" id="btn-key">${m.unlocked ? '🔓 Encryption unlocked' : m.encryption_enabled ? '🔒 Unlock encryption' : 'Set up encryption'}</button>
-          <button class="btn small ghost" id="btn-change-master" ${BUSY.has(s.run.status) ? 'disabled' : ''}>Change…</button>
+          <button class="btn small ghost" id="btn-change-master" ${BUSY.has(s.run.status) ? 'disabled' : ''}>Change Master</button>
         </div>
       </div>`;
   }
@@ -329,10 +328,9 @@ function renderSources(s) {
           <div class="card-sub">${esc(x.root)}</div>
           ${x.total_bytes ? spaceBlock(x.total_bytes, x.free_bytes) : ''}
           <div class="small-text muted">${scanning
-            ? `${num(x.progress.files)} files · ${bytes(x.progress.bytes)} found${x.progress.current ? ` · <span class="mono">${esc(x.progress.current.slice(-60))}</span>` : ''}`
+            ? `${num(x.progress.files)} files · ${bytes(x.progress.bytes)} found${x.progress.current ? `<div class="scan-path mono">${esc(tail(x.progress.current, 60))}</div>` : ''}`
             : `${num(x.files)} files · ${bytes(x.bytes)} to consider · ${esc(x.file_system)}${x.pending ? ` · <b>${num(x.pending)} awaiting decisions</b>` : ''}`}
             ${x.scan_errors ? ` · <span class="badge warn">${num(x.scan_errors)} unreadable</span>` : ''} ${linkBadge(x.connection)}</div>
-          ${linkNote(x.connection)}
           ${prev ? `<div class="small-text muted">Seen before: first ${esc(date(prev.first_seen))}, last ${esc(date(prev.last_used))}${prev.masters?.length ? ` · into ${prev.masters.length} master(s)` : ''}</div>` : ''}
         </div>`;
     }).join('')
@@ -351,18 +349,19 @@ function renderSources(s) {
   }
 }
 
-// "USB · 480 Mb/s", "Thunderbolt", "Internal" — plus a warning line when the link is slow.
+// "USB · 480 Mb/s", "Thunderbolt", "Internal"; the full description (and any slow-link
+// warning) shows on hover.
 function linkBadge(c) {
   if (!c) return '';
   const what = c.internal ? 'Internal' : c.bus || '';
   const speed = c.link_bps ? humanBps(c.link_bps) : '';
   const text = [what, speed].filter(Boolean).join(' · ');
   if (!text) return '';
-  return `<span class="badge ${c.slow ? 'warn' : ''}" title="${esc(c.note || 'Connection')}">${esc(text)}</span>`;
+  return `<span class="badge link ${c.slow ? 'warn' : ''}" title="${esc(c.note || 'Connection')}">${esc(text)}</span>`;
 }
-function linkNote(c) {
-  if (!c?.note) return '';
-  return c.slow ? `<div class="alert warn small-text">${esc(c.note)}</div>` : `<div class="small-text muted">${esc(c.note)}</div>`;
+// The last `n` characters of a path, with a leading ellipsis when shortened.
+function tail(p, n) {
+  return p.length > n ? `…${p.slice(-n)}` : p;
 }
 function humanBps(b) {
   if (b >= 1e9) { const g = b / 1e9; return `${Number.isInteger(g) ? g : g.toFixed(1)} Gb/s`; }
@@ -375,8 +374,11 @@ function renderDrives() {
   const busy = s && BUSY.has(s.run.status);
   const masterRoot = s?.master?.root || '';
   const sourceRoots = new Set((s?.sources || []).map((x) => x.root));
-  const out = state.drives.length
-    ? state.drives.map((d, i) => {
+  // The system drive is only listed when Settings allow it as a master.
+  const showSystem = state.settings?.allow_system_drive_as_master;
+  const shown = state.drives.map((d, i) => [d, i]).filter(([d]) => showSystem || !d.is_system);
+  const out = shown.length
+    ? shown.map(([d, i]) => {
       const isMasterHere = masterRoot && (masterRoot === d.mount_point || masterRoot.startsWith(d.mount_point.replace(/[\\/]$/, '') + (masterRoot.includes('\\') ? '\\' : '/')));
       const badges = [
         d.is_system ? '<span class="badge warn">system</span>' : '',
@@ -392,13 +394,14 @@ function renderDrives() {
           <div class="card-sub">${esc(d.mount_point)}</div>
           ${spaceBlock(d.total_bytes, d.free_bytes)}
           <div class="badges">${badges}</div>
-          ${linkNote(d.connection)}
           <div class="drive-actions">
             <button class="btn small" data-master="${i}" ${busy || isMasterHere || d.read_only ? 'disabled' : ''} title="${d.is_system ? 'System drives are blocked as masters unless allowed in Settings' : ''}">Use as master</button>
             <button class="btn small" data-source="${i}" ${sourceRoots.has(d.mount_point) || isMasterHere ? 'disabled' : ''}>Add as source</button>
           </div></div>`;
     }).join('')
-    : '<p class="empty">No drives detected.</p>';
+    : state.drives.length
+      ? '<p class="empty">Only the system drive was found. Connect a backup drive, or allow the system drive in Settings.</p>'
+      : '<p class="empty">No drives detected.</p>';
   if (body.dataset.sig === out) return;
   body.dataset.sig = out;
   body.innerHTML = out;

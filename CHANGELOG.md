@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- The system drive is hidden from the detected drives unless "Allow system drive as master"
+  is on in Settings.
+- Connection pills show just the bus and speed; the full description appears on hover.
+- "Change…" on the master card is now "Change Master".
+
+### Fixed
+
+- The file being scanned on a new source wraps instead of making the left column scroll
+  sideways.
+- Updated `zbus` to 5.19.3 (RUSTSEC-2026-0752).
+
 ## [0.3.2] - 2026-12-31
 
 ### Changed
