@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-31
+
 ### Changed
 
 - The system drive is hidden from the detected drives unless "Allow system drive as master"
@@ -108,7 +110,8 @@ All notable changes to this project are documented here. The format is based on
 - In-app guide and replayable tour, settings, opt-in GitHub update check and offline
   manifest comparison.
 
-[Unreleased]: https://github.com/nberryman/gecko-backup-consolidator/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/nberryman/gecko-backup-consolidator/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/nberryman/gecko-backup-consolidator/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/nberryman/gecko-backup-consolidator/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/nberryman/gecko-backup-consolidator/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/nberryman/gecko-backup-consolidator/compare/v0.2.0...v0.3.0
