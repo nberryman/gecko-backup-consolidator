@@ -431,8 +431,8 @@ platform (Windows, macOS, Linux), so a given build includes a subset of it.
 | x11-dl | 2.21.0 | MIT | https://github.com/AltF02/x11-rs.git |
 | yoke | 0.8.4 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | yoke-derive | 0.8.4 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
-| zbus | 5.19.2 | MIT | https://github.com/z-galaxy/zbus/ |
-| zbus_macros | 5.19.2 | MIT | https://github.com/z-galaxy/zbus/ |
+| zbus | 5.19.3 | MIT | https://github.com/z-galaxy/zbus/ |
+| zbus_macros | 5.19.3 | MIT | https://github.com/z-galaxy/zbus/ |
 | zbus_names | 4.3.5 | MIT | https://github.com/z-galaxy/zbus/ |
 | zcheapstr | 1.4.0 | MIT | https://github.com/z-galaxy/zcheapstr/ |
 | zerofrom | 0.1.8 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
@@ -3526,7 +3526,7 @@ THE SOFTWARE.
 
 ### LICENSE
 
-Used by: zbus 5.19.2, zbus_macros 5.19.2, zbus_names 4.3.5, zvariant 5.15.2, zvariant_derive 5.15.1
+Used by: zbus 5.19.3, zbus_macros 5.19.3, zbus_names 4.3.5, zvariant 5.15.2, zvariant_derive 5.15.1
 
 ```text
 Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
